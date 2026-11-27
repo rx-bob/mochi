@@ -573,8 +573,8 @@ function buildCoverageReport(inventory, run) {
       engine,
       status,
       duration_ms: duration,
-      exercised: coverageTally(exercisedIds, total),
-      asserted: coverageTally(assertedIds, total),
+      exercised: coverageTally(exercisedIds, total, true),
+      asserted: coverageTally(assertedIds, total, true),
       direct_mounts: resolved.direct_mounts.slice(),
       indirect_mounts: resolved.indirect_mounts.slice(),
       packages,
@@ -598,7 +598,9 @@ function buildCoverageReport(inventory, run) {
       engines.set(engine, engineAggregate);
     }
     addAggregate(engineAggregate, status, duration, exercisedIds, assertedIds, resolved);
-    for (const warning of warnings) reportWarnings.add(warning);
+    // Keep the report-level set linear in tests: each test contributes at most
+    // its documented warning cap instead of every unknown identity it saw.
+    for (const warning of cappedWarnings.values) reportWarnings.add(warning);
     for (const activity of packages) reportPackages.set(activity.id, activity);
   }
 
@@ -707,13 +709,15 @@ function flattenResolved(groups) {
   return [...ids].sort(compareText);
 }
 
-function coverageTally(ids, total) {
-  const units = ids.size || ids.length || 0;
+function coverageTally(ids, total, ordered = false) {
+  const values = [...ids];
+  if (!ordered) values.sort(compareText);
+  const units = values.length;
   return {
     units,
     total,
     percent: total === 0 ? 0 : Math.round((units * 100) / total),
-    ids: [...ids].sort(compareText),
+    ids: values,
   };
 }
 

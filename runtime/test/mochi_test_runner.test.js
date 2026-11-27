@@ -244,6 +244,7 @@ function coveragePage({ coverage = null, drainError = null, inspectResult = null
     evaluations.push(fn);
     const source = String(fn);
     if (source.includes("takeCoverage")) {
+      actions.push("drain");
       if (drainError) throw drainError;
       return coverage;
     }
@@ -251,7 +252,7 @@ function coveragePage({ coverage = null, drainError = null, inspectResult = null
     if (source.includes("__mochiTestErrors")) return [];
     return undefined;
   };
-  page.close = async () => { closed = true; };
+  page.close = async () => { actions.push("close"); closed = true; };
   return {
     driver: { newPage: async () => page },
     initScripts,
@@ -294,6 +295,10 @@ test("runner enables coverage before navigation and drains it once per test", as
   }
 
   assert.equal(harness.evaluations.filter(fn => String(fn).includes("takeCoverage")).length, 1);
+  const drain = harness.actions.indexOf("drain");
+  const close = harness.actions.indexOf("close");
+  assert.equal(drain > harness.actions.indexOf("goto"), true);
+  assert.equal(drain < close, true);
   assert.equal(harness.closed(), true);
 });
 

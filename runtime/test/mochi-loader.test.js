@@ -1060,8 +1060,10 @@ test("coverage records one row event for a large each block", async () => {
   await element._mochiReady;
 
   assert.equal(element.shadowRoot.querySelectorAll("li").length, 480);
+  const coverage = loader.takeCoverage();
+  assert.equal(coverage.truncated, false);
   assert.deepEqual(
-    loader.takeCoverage().events.filter((event) => event.kind === "row"),
+    coverage.events.filter((event) => event.kind === "row"),
     [{ kind: "row", component: "EachCoverageCheck", block_id: 0 }],
   );
 });

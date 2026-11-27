@@ -1021,6 +1021,94 @@ test("report caps warnings and unknown identities deterministically", () => {
       assert.equal(engine.unknown_omitted.coverage, 20);
       assert.equal(engine.warnings.length, TEST_WARNINGS_LIMIT);
       assert.equal(engine.warnings_omitted, 45);
+      assert.equal(unknown.warnings.length, TEST_WARNINGS_LIMIT);
+      assert.equal(unknown.warnings_omitted, 0);
+    },
+  );
+});
+
+test("200-test aggregation stays linear and references inventory unit IDs", () => {
+  withBundle(
+    [{
+      tag: "scale-root",
+      className: "ScaleRoot",
+      units: [
+        unit("component:ScaleRoot#mount", "mount"),
+        unit("component:ScaleRoot#handler:next", "handler", { method: "next" }, 2),
+        unit("component:ScaleRoot#emit:select", "emit", { event: "select" }, 3),
+        unit("component:ScaleRoot#template:branch:0", "branch", {
+          binding_id: 0,
+          branch_index: 0,
+        }, 4),
+        unit("component:ScaleRoot#template:row:0", "row", { block_id: 0 }, 5),
+        unit("component:ScaleRoot#template:row:0:branch:0", "row_branch", {
+          block_id: 0,
+          conditional_id: 0,
+          branch_index: 0,
+        }, 6),
+      ],
+    }],
+    {},
+    (root) => {
+      const inventory = buildInventory(root);
+      const events = [
+        { kind: "mount", component: "ScaleRoot", direct: true },
+        { kind: "handler", component: "ScaleRoot", method: "next" },
+        { kind: "emit", component: "ScaleRoot", event: "select" },
+        { kind: "branch", component: "ScaleRoot", binding_id: 0, branch_index: 0 },
+        { kind: "row", component: "ScaleRoot", block_id: 0 },
+        {
+          kind: "row_branch",
+          component: "ScaleRoot",
+          block_id: 0,
+          conditional_id: 0,
+          branch_index: 0,
+        },
+      ];
+      const records = Array.from({ length: 200 }, (_, index) => ({
+        engine: "chromium",
+        test: {
+          name: `scale ${String(index).padStart(3, "0")}`,
+          file: "test/scale_test.rb",
+          line: index + 1,
+        },
+        status: "passed",
+        duration_ms: index % 7,
+        coverage: {
+          events,
+          assertions: { components: ["ScaleRoot"] },
+          packages: [],
+          truncated: false,
+          warning: `scale warning ${String(index).padStart(3, "0")}`,
+        },
+      }));
+
+      const report = buildCoverageReport(inventory, { records });
+      const half = buildCoverageReport(inventory, { records: records.slice(0, 100) });
+      const serialized = serializeCoverageReport(report);
+      const halfSize = serializeCoverageReport(half).length;
+
+      assert.equal(report.tests.length, 200);
+      assert.equal(report.union.tests.passed, 200);
+      assert.equal(report.union.exercised.units, 6);
+      assert.equal(report.inventory.units, 6);
+      assert.equal(report.engines.length, 1);
+      assert.equal(report.engines[0].exercised.units, 6);
+      assert.equal(report.warnings.length, REPORT_WARNINGS_LIMIT);
+      assert.equal(report.warnings_omitted, 100);
+
+      const inventoryIds = new Set(report.union.exercised.ids);
+      for (const test of report.tests) {
+        const engine = test.engines[0];
+        assert.equal(engine.exercised.ids.length, 6);
+        assert.equal(engine.exercised.ids.every((id) => typeof id === "string" && inventoryIds.has(id)), true);
+        assert.deepEqual(engine.asserted.ids, ["component:ScaleRoot#mount"]);
+        assert.equal(Object.prototype.hasOwnProperty.call(engine, "inventory"), false);
+      }
+
+      assert.equal((serialized.match(/"inventory":/g) || []).length, 1);
+      assert.ok(serialized.length < 500_000, `artifact grew to ${serialized.length} bytes`);
+      assert.ok(serialized.length < halfSize * 2.2, `${halfSize} -> ${serialized.length}`);
     },
   );
 });
