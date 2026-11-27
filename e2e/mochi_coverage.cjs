@@ -1,0 +1,373 @@
+const fs = require("node:fs");
+const path = require("node:path");
+
+const MANIFEST_SCHEMA_VERSION = 3;
+const COVERAGE_SCHEMA_VERSION = 1;
+const UNIT_KINDS = Object.freeze([
+  "mount",
+  "handler",
+  "emit",
+  "branch",
+  "row",
+  "row_branch",
+]);
+const UNIT_KIND_SET = new Set(UNIT_KINDS);
+
+class CoverageInventoryError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "CoverageInventoryError";
+    this.exitCode = 2;
+  }
+}
+
+function emptyCounts() {
+  const counts = {};
+  for (const kind of UNIT_KINDS) counts[kind] = 0;
+  counts.total = 0;
+  return counts;
+}
+
+function buildInventory(bundleDir) {
+  const root = path.resolve(bundleDir);
+  const manifestPath = path.join(root, "mochi-manifest.json");
+  const manifest = readJson(manifestPath, "mochi-manifest.json");
+  validateManifest(manifest, manifestPath);
+
+  const components = [];
+  const byId = Object.create(null);
+  const byJoin = Object.create(null);
+  const byComponent = Object.create(null);
+  const firstIdSource = new Map();
+  const totals = emptyCounts();
+
+  for (const entry of manifest.components) {
+    const component = readComponent(root, entry, byId, byJoin, firstIdSource);
+    components.push(component);
+    for (const kind of UNIT_KINDS) totals[kind] += component.counts[kind];
+    totals.total += component.counts.total;
+  }
+
+  if (components.length === 0) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: ${manifestPath} has no component descriptors`,
+    );
+  }
+
+  components.sort((left, right) => {
+    return compareText(left.className, right.className) || compareText(left.tag, right.tag);
+  });
+  for (const component of components) byComponent[component.className] = component;
+
+  return {
+    schemaVersion: COVERAGE_SCHEMA_VERSION,
+    components,
+    byId,
+    byJoin,
+    byComponent,
+    totals: { units: totals.total, counts: totals },
+    packages: activityPackages(manifest),
+  };
+}
+
+function readComponent(root, entry, byId, byJoin, firstIdSource) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+    throw new CoverageInventoryError(
+      "mochi test: coverage inventory: manifest component entry must be an object",
+    );
+  }
+
+  const tagName = entry.tag_name;
+  const className = entry.class_name;
+  const descriptorLabel = entry.descriptor;
+  if (typeof tagName !== "string" || tagName.length === 0) {
+    throw new CoverageInventoryError(
+      "mochi test: coverage inventory: manifest component is missing tag_name",
+    );
+  }
+  if (typeof className !== "string" || className.length === 0) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: component ${tagName} is missing class_name`,
+    );
+  }
+  if (typeof descriptorLabel !== "string" || descriptorLabel.length === 0) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: component ${className} (${tagName}) is missing a descriptor path`,
+    );
+  }
+
+  const descriptorPath = path.resolve(root, descriptorLabel);
+  if (!isWithin(root, descriptorPath)) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: component ${className} (${tagName}) descriptor path escapes the bundle: ${descriptorLabel}`,
+    );
+  }
+
+  const descriptor = readJson(descriptorPath, descriptorLabel);
+  const coverage = descriptor && descriptor.coverage;
+  if (!coverage || typeof coverage !== "object" || Array.isArray(coverage)) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: component ${className} (${tagName}) is missing coverage data in ${descriptorLabel}`,
+    );
+  }
+  if (coverage.schema_version !== COVERAGE_SCHEMA_VERSION) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: component ${className} (${tagName}) has unsupported coverage schema_version ${coverage.schema_version} in ${descriptorLabel}`,
+    );
+  }
+  if (!Array.isArray(coverage.units)) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: component ${className} (${tagName}) has malformed coverage units in ${descriptorLabel}: units must be an array`,
+    );
+  }
+  if (coverage.units.length === 0) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: component ${className} (${tagName}) has no coverage units in ${descriptorLabel}`,
+    );
+  }
+
+  const counts = emptyCounts();
+  const units = coverage.units.map((unit, index) => {
+    validateUnit(unit, index, className, tagName, descriptorLabel);
+    if (byId[unit.id]) {
+      throw new CoverageInventoryError(
+        `mochi test: coverage inventory: duplicate coverage unit '${unit.id}' in component ${className} (${descriptorLabel}) and ${firstIdSource.get(unit.id)}`,
+      );
+    }
+
+    const owned = {
+      ...unit,
+      component: className,
+      tag: tagName,
+      package: entry.package || null,
+    };
+    const key = joinKey(owned);
+    if (byJoin[key]) {
+      throw new CoverageInventoryError(
+        `mochi test: coverage inventory: duplicate coverage join identity for '${key}' in ${descriptorLabel}: ${byJoin[key].id} and ${unit.id}`,
+      );
+    }
+
+    byId[unit.id] = owned;
+    byJoin[key] = owned;
+    firstIdSource.set(unit.id, descriptorLabel);
+    counts[unit.kind] += 1;
+    counts.total += 1;
+    return owned;
+  });
+
+  return {
+    tag: tagName,
+    className,
+    package: entry.package || null,
+    descriptor: descriptorLabel,
+    units,
+    counts,
+    total: units.length,
+  };
+}
+
+function validateManifest(manifest, manifestPath) {
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: ${manifestPath} must contain a JSON object`,
+    );
+  }
+  if (manifest.schema_version !== MANIFEST_SCHEMA_VERSION) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: ${manifestPath} has unsupported schema_version ${manifest.schema_version}`,
+    );
+  }
+  if (!Array.isArray(manifest.components)) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: ${manifestPath} is missing a components array`,
+    );
+  }
+}
+
+function validateUnit(unit, index, className, tagName, descriptorLabel) {
+  const where = `component ${className} (${tagName}) coverage unit ${index} in ${descriptorLabel}`;
+  if (!unit || typeof unit !== "object" || Array.isArray(unit)) {
+    throw new CoverageInventoryError(`mochi test: coverage inventory: ${where} must be an object`);
+  }
+  if (typeof unit.id !== "string" || unit.id.length === 0) {
+    throw new CoverageInventoryError(`mochi test: coverage inventory: ${where} is missing id`);
+  }
+  if (!unit.id.startsWith(`component:${className}#`)) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: ${where} has id '${unit.id}' for component ${className}`,
+    );
+  }
+  if (!UNIT_KIND_SET.has(unit.kind)) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: ${where} has unknown kind '${unit.kind}'`,
+    );
+  }
+  if (!unit.source || typeof unit.source !== "object" || Array.isArray(unit.source)) {
+    throw new CoverageInventoryError(`mochi test: coverage inventory: ${where} is missing source`);
+  }
+  if (typeof unit.source.file !== "string" || unit.source.file.length === 0) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: ${where} has source without file`,
+    );
+  }
+  if (!Number.isInteger(unit.source.line) || unit.source.line < 1) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: ${where} has source without a valid line`,
+    );
+  }
+
+  switch (unit.kind) {
+    case "handler":
+      requireString(unit, "method", where);
+      break;
+    case "emit":
+      requireString(unit, "event", where);
+      break;
+    case "branch":
+      requireNonNegativeInteger(unit, "binding_id", where);
+      requireNonNegativeInteger(unit, "branch_index", where);
+      break;
+    case "row":
+      requireNonNegativeInteger(unit, "block_id", where);
+      break;
+    case "row_branch":
+      requireNonNegativeInteger(unit, "block_id", where);
+      requireNonNegativeInteger(unit, "conditional_id", where);
+      requireNonNegativeInteger(unit, "branch_index", where);
+      break;
+  }
+}
+
+function requireString(unit, field, where) {
+  if (typeof unit[field] !== "string" || unit[field].length === 0) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: ${where} is missing ${field}`,
+    );
+  }
+}
+
+function requireNonNegativeInteger(unit, field, where) {
+  if (!Number.isInteger(unit[field]) || unit[field] < 0) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: ${where} is missing a valid ${field}`,
+    );
+  }
+}
+
+function joinKey(identity) {
+  if (!identity || typeof identity !== "object" || Array.isArray(identity)) {
+    throw new CoverageInventoryError(
+      "mochi test: coverage inventory: join identity must be an object",
+    );
+  }
+  if (typeof identity.component !== "string" || identity.component.length === 0) {
+    throw new CoverageInventoryError(
+      "mochi test: coverage inventory: join identity is missing component",
+    );
+  }
+
+  const parts = [identity.kind, identity.component];
+  switch (identity.kind) {
+    case "mount":
+      break;
+    case "handler":
+      parts.push(requireIdentityField(identity, "method"));
+      break;
+    case "emit":
+      parts.push(requireIdentityField(identity, "event"));
+      break;
+    case "branch":
+      parts.push(
+        requireIdentityInteger(identity, "binding_id"),
+        requireIdentityInteger(identity, "branch_index"),
+      );
+      break;
+    case "row":
+      parts.push(requireIdentityInteger(identity, "block_id"));
+      break;
+    case "row_branch":
+      parts.push(
+        requireIdentityInteger(identity, "block_id"),
+        requireIdentityInteger(identity, "conditional_id"),
+        requireIdentityInteger(identity, "branch_index"),
+      );
+      break;
+    default:
+      throw new CoverageInventoryError(
+        `mochi test: coverage inventory: join identity has unknown kind '${identity.kind}'`,
+      );
+  }
+  return JSON.stringify(parts);
+}
+
+function requireIdentityField(identity, field) {
+  if (typeof identity[field] !== "string" || identity[field].length === 0) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: ${identity.kind} join identity is missing ${field}`,
+    );
+  }
+  return identity[field];
+}
+
+function requireIdentityInteger(identity, field) {
+  if (!Number.isInteger(identity[field]) || identity[field] < 0) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: ${identity.kind} join identity is missing a valid ${field}`,
+    );
+  }
+  return identity[field];
+}
+
+function activityPackages(manifest) {
+  const packages = [];
+  if (!manifest.packages || typeof manifest.packages !== "object" || Array.isArray(manifest.packages)) {
+    return packages;
+  }
+  for (const [id, record] of Object.entries(manifest.packages)) {
+    if (!record || typeof record !== "object" || Array.isArray(record)) continue;
+    if (record.kind === "component") continue;
+    packages.push({ id, kind: record.kind || "unknown" });
+  }
+  packages.sort((left, right) => compareText(left.id, right.id));
+  return packages;
+}
+
+function readJson(filePath, label) {
+  let text;
+  try {
+    text = fs.readFileSync(filePath, "utf8");
+  } catch (error) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: cannot read ${label} at ${filePath}: ${error.message}`,
+    );
+  }
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: invalid JSON in ${label} at ${filePath}: ${error.message}`,
+    );
+  }
+}
+
+function isWithin(root, candidate) {
+  const relative = path.relative(root, candidate);
+  return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
+function compareText(left, right) {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+}
+
+module.exports = {
+  buildInventory,
+  joinKey,
+  emptyCounts,
+  CoverageInventoryError,
+  UNIT_KINDS,
+  MANIFEST_SCHEMA_VERSION,
+  COVERAGE_SCHEMA_VERSION,
+};
