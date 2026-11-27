@@ -2054,6 +2054,8 @@
       return false;
     }
 
+    recordDeclaredChildEvent(child._mochiComponent, eventName);
+
     var payload;
     try {
       payload = validateChildEventPayload(
@@ -5130,6 +5132,9 @@
               element._unmount(mounted.module, mounted.instance, mounted.mountToken);
               throw error;
             }
+            recordCoverage("mount",
+              element._mochiComponent.class_name,
+              element._mochiComponent.tag_name);
             return mounted;
           }).catch(function (error) {
             if (mountToken === element._mochiMountToken) {
@@ -6018,6 +6023,12 @@
     if (!event) return;
     coverage.seen.add(key);
     coverage.events.push(event);
+  }
+
+  function recordDeclaredChildEvent(component, eventName) {
+    if (!state.coverage) return;
+    if (!childEventDescriptor(component, eventName)) return;
+    recordCoverage("emit", component.class_name, eventName);
   }
 
   function takeCoverage() {

@@ -685,6 +685,106 @@ test("coverage caps events and reports truncation", async () => {
   assert.equal(coverage.truncated, true);
 });
 
+test("coverage records nested parent and child mounts after they are ready", async () => {
+  const { loader } = await setup([EVENT_PARENT_COMPONENT, EMITTER_COMPONENT], { coverage: true });
+
+  const parent = document.createElement("event-parent");
+  document.body.appendChild(parent);
+  await parent._mochiReady;
+  const child = parent.shadowRoot.querySelector("event-emitter");
+  await child._mochiReady;
+
+  const mounts = loader.takeCoverage().events
+    .filter((event) => event.kind === "mount")
+    .map((event) => ({ component: event.component, tag: event.tag }))
+    .sort((left, right) => left.component.localeCompare(right.component));
+  assert.deepEqual(mounts, [
+    { component: "EventEmitter", tag: "event-emitter" },
+    { component: "EventParent", tag: "event-parent" },
+  ]);
+});
+
+test("coverage records a declared child emission before payload validation", async () => {
+  const { loader, module, log } = await setup(
+    [EVENT_PARENT_COMPONENT, EMITTER_COMPONENT],
+    { coverage: true },
+  );
+  log.methods.add("row_selected");
+  log.methods.add("refresh");
+  log.requiredArgs.set("row_selected", 1);
+
+  const parent = document.createElement("event-parent");
+  document.body.appendChild(parent);
+  await parent._mochiReady;
+  const child = parent.shadowRoot.querySelector("event-emitter");
+  await child._mochiReady;
+
+  const details = [];
+  document.addEventListener("mochi:error", (event) => details.push(event.detail));
+  module.queueEmit(JSON.stringify({
+    __child_event: "select",
+    instance: child._mochiInstance,
+    payload: { label: "missing id", active: true, tags: [], meta: {} },
+  }) + "\n");
+  parent.shadowRoot.querySelector("button.refresh").click();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(
+    loader.takeCoverage().events.filter((event) => event.kind === "emit"),
+    [{ kind: "emit", component: "EventEmitter", event: "select" }],
+  );
+  assert.equal(details.length, 1);
+  assert.equal(details[0].phase, "event");
+  assert.equal(details[0].event, "select");
+  assert.match(details[0].message, /requires payload field "id"/);
+});
+
+test("coverage does not record undeclared child events", async () => {
+  const { loader, module, log } = await setup(
+    [EVENT_PARENT_COMPONENT, EMITTER_COMPONENT],
+    { coverage: true },
+  );
+  log.methods.add("refresh");
+
+  const parent = document.createElement("event-parent");
+  document.body.appendChild(parent);
+  await parent._mochiReady;
+  const child = parent.shadowRoot.querySelector("event-emitter");
+  await child._mochiReady;
+
+  const details = [];
+  document.addEventListener("mochi:error", (event) => details.push(event.detail));
+  module.queueEmit(JSON.stringify({
+    __child_event: "undeclared",
+    instance: child._mochiInstance,
+    payload: {},
+  }) + "\n");
+  parent.shadowRoot.querySelector("button.refresh").click();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(
+    loader.takeCoverage().events.filter((event) => event.kind === "emit"),
+    [],
+  );
+  assert.equal(details.length, 1);
+  assert.match(details[0].message, /is not declared by this component/);
+});
+
+test("coverage does not record a failed mount transaction", async () => {
+  const { loader, log } = await setup([COMPONENT], { coverage: true });
+  log.errorText = "MyCounter#initialize: state objects exhausted";
+  log.failMount = true;
+
+  const element = document.createElement("my-counter");
+  document.body.appendChild(element);
+  await assert.rejects(element._mochiReady, /MyCounter#initialize/);
+
+  assert.deepEqual(
+    loader.takeCoverage().events.filter((event) => event.kind === "mount"),
+    [],
+  );
+});
+
 test("boot rejects a runtime whose compiled capacity profile differs from the manifest", async () => {
   await assert.rejects(
     async () => {
