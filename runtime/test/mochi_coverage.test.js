@@ -6,6 +6,7 @@ const path = require("node:path");
 
 const {
   buildInventory,
+  markMountDirectness,
   resolveCoverage,
   resolveAssertions,
   joinKey,
@@ -217,6 +218,78 @@ test("resolver joins every unit kind and dedupes repeated events", () => {
       });
       assert.deepEqual(result.unknown, []);
       assert.deepEqual(result.warnings, []);
+    },
+  );
+});
+
+test("mount directness marks explicit tags and leaves other events unchanged", () => {
+  const handler = { kind: "handler", component: "ParentRoot", method: "next" };
+  const events = [
+    { kind: "mount", component: "ParentRoot", tag: "parent-root" },
+    { kind: "mount", component: "ChildBadge", tag: "child-badge" },
+    handler,
+  ];
+
+  const marked = markMountDirectness(events, new Set(["parent-root"]));
+
+  assert.notEqual(marked, events);
+  assert.deepEqual(marked, [
+    { kind: "mount", component: "ParentRoot", tag: "parent-root", direct: true },
+    { kind: "mount", component: "ChildBadge", tag: "child-badge", direct: false },
+    handler,
+  ]);
+  assert.deepEqual(events[0], { kind: "mount", component: "ParentRoot", tag: "parent-root" });
+});
+
+test("resolver separates direct and indirect mounts", () => {
+  withBundle(
+    [
+      {
+        tag: "parent-root",
+        className: "ParentRoot",
+        package: "component:parent-root",
+        units: [unit("component:ParentRoot#mount", "mount")],
+      },
+      {
+        tag: "child-badge",
+        className: "ChildBadge",
+        package: "component:child-badge",
+        units: [unit("component:ChildBadge#mount", "mount")],
+      },
+    ],
+    {},
+    (root) => {
+      const inventory = buildInventory(root);
+      const result = resolveCoverage(inventory, [
+        { kind: "mount", component: "ParentRoot", tag: "parent-root", direct: true },
+        { kind: "mount", component: "ChildBadge", tag: "child-badge", direct: false },
+        { kind: "mount", component: "ChildBadge", tag: "child-badge", direct: true },
+      ]);
+
+      assert.deepEqual(Object.keys(result.exercised), ["ChildBadge", "ParentRoot"]);
+      assert.deepEqual(result.direct_mounts, ["ParentRoot"]);
+      assert.deepEqual(result.indirect_mounts, ["ChildBadge"]);
+    },
+  );
+});
+
+test("resolver treats an unmarked mount as indirect", () => {
+  withBundle(
+    [{
+      tag: "parent-root",
+      className: "ParentRoot",
+      package: "component:parent-root",
+      units: [unit("component:ParentRoot#mount", "mount")],
+    }],
+    {},
+    (root) => {
+      const inventory = buildInventory(root);
+      const result = resolveCoverage(inventory, [
+        { kind: "mount", component: "ParentRoot", tag: "parent-root" },
+      ]);
+
+      assert.deepEqual(result.direct_mounts, []);
+      assert.deepEqual(result.indirect_mounts, ["ParentRoot"]);
     },
   );
 });

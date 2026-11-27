@@ -433,6 +433,7 @@ async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
   let failure = null;
   let coverage = null;
   let result = null;
+  const explicitMountTags = new Set();
   const assertionCoverage = { components: [], unattributed: 0, suite_only: 0 };
   // Assertion attempts stay in the evidence set even when the check itself fails.
   const recordAssertion = (component) => {
@@ -534,6 +535,7 @@ async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
             return true;
           }, { tag: step.tag, props: step.props });
           host = step.tag;
+          explicitMountTags.add(host);
           await readyComponent(page, host);
           await settleFrames(page);
         } else if (["pointer_press", "pointer_move_by", "pointer_release", "pointer_cancel",
@@ -753,6 +755,7 @@ async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
           else {
             host = step.tag || detachedHost;
             detachedHost = null;
+            explicitMountTags.add(host);
             await readyComponent(page, host);
             await settleFrames(page);
           }
@@ -775,6 +778,12 @@ async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
     failure = error.message.startsWith(`${origin}:`) ? error : new Error(`${origin}: ${error.message}`);
   } finally {
     if (page && coverageEnabled) coverage = await drainCoverageSink(page);
+    if (coverage) {
+      coverage = {
+        ...coverage,
+        events: coverageHelper.markMountDirectness(coverage.events, explicitMountTags),
+      };
+    }
     const assertions = {
       components: assertionCoverage.components.slice(),
       unattributed: assertionCoverage.unattributed,

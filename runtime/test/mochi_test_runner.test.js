@@ -192,6 +192,7 @@ test("runner enables coverage before navigation and drains it once per test", as
   assert.equal(Number.isInteger(result.duration_ms), true);
   assert.deepEqual(result.coverage, {
     ...drained,
+    events: [{ ...drained.events[0], direct: false }],
     assertions: { components: [], unattributed: 0, suite_only: 0 },
   });
   assert.equal(harness.initScripts.length, 2);
@@ -325,6 +326,83 @@ test("runner records asserted component ownership for selector assertions", asyn
     unattributed: 0,
     suite_only: 0,
   });
+});
+
+test("runner marks a nested child mount indirect while keeping assertion credit", async () => {
+  const coverage = {
+    enabled: true,
+    events: [
+      { kind: "mount", component: "ParentRoot", tag: "parent-root" },
+      { kind: "mount", component: "ChildBadge", tag: "child-badge" },
+    ],
+    packages: [],
+    truncated: false,
+  };
+  const harness = coveragePage({
+    coverage,
+    inspectResult: { actual: "ok", component: "ChildBadge" },
+  });
+  const result = await runCase(harness.driver, "chromium", "http://127.0.0.1", {
+    name: "indirect child",
+    ruby_file: "coverage_test.rb",
+    line: 26,
+    steps: [{
+      operation: "mount",
+      tag: "parent-root",
+      props: {},
+      ruby_file: "coverage_test.rb",
+      line: 25,
+    }, {
+      operation: "assert_text",
+      selector: "child-badge >>> .label",
+      expected: "ok",
+      ruby_file: "coverage_test.rb",
+      line: 26,
+    }],
+  }, { coverage: true });
+
+  assert.deepEqual(result.coverage.events, [
+    { kind: "mount", component: "ParentRoot", tag: "parent-root", direct: true },
+    { kind: "mount", component: "ChildBadge", tag: "child-badge", direct: false },
+  ]);
+  assert.deepEqual(result.coverage.assertions.components, ["ChildBadge"]);
+});
+
+test("runner marks an explicit remount tag direct", async () => {
+  const coverage = {
+    enabled: true,
+    events: [
+      { kind: "mount", component: "ParentRoot", tag: "parent-root" },
+      { kind: "mount", component: "OtherRoot", tag: "other-root" },
+    ],
+    packages: [],
+    truncated: false,
+  };
+  const harness = coveragePage({ coverage });
+  const result = await runCase(harness.driver, "chromium", "http://127.0.0.1", {
+    name: "explicit remount",
+    ruby_file: "coverage_test.rb",
+    line: 30,
+    steps: [{
+      operation: "mount",
+      tag: "parent-root",
+      props: {},
+      ruby_file: "coverage_test.rb",
+      line: 28,
+    }, {
+      operation: "unmount",
+      ruby_file: "coverage_test.rb",
+      line: 29,
+    }, {
+      operation: "remount",
+      tag: "other-root",
+      props: {},
+      ruby_file: "coverage_test.rb",
+      line: 30,
+    }],
+  }, { coverage: true });
+
+  assert.deepEqual(result.coverage.events.map((event) => event.direct), [true, true]);
 });
 
 test("runner counts selector assertions without a component as unattributed", async () => {

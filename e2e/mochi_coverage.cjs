@@ -331,17 +331,34 @@ function requireResolvedInventory(inventory) {
   return inventory;
 }
 
+function markMountDirectness(events, explicitTags) {
+  if (!Array.isArray(events)) return [];
+  const tags = explicitTags instanceof Set
+    ? explicitTags
+    : new Set(Array.isArray(explicitTags) ? explicitTags : []);
+  return events.map((event) => {
+    if (!event || typeof event !== "object" || Array.isArray(event) || event.kind !== "mount") {
+      return event;
+    }
+    return { ...event, direct: tags.has(event.tag) };
+  });
+}
+
 function resolveCoverage(inventory, events) {
   requireResolvedInventory(inventory);
   if (!Array.isArray(events)) {
     return {
       exercised: Object.create(null),
+      direct_mounts: [],
+      indirect_mounts: [],
       unknown: [],
       warnings: ["coverage: events payload was not an array"],
     };
   }
 
   const exercised = Object.create(null);
+  const directMounts = new Set();
+  const indirectMounts = new Set();
   const seenIds = new Set();
   const unknown = [];
   const warnings = [];
@@ -391,6 +408,10 @@ function resolveCoverage(inventory, events) {
     seenIds.add(unit.id);
     if (!exercised[unit.component]) exercised[unit.component] = [];
     exercised[unit.component].push(unit.id);
+    if (unit.kind === "mount") {
+      if (event.direct === true) directMounts.add(unit.component);
+      else indirectMounts.add(unit.component);
+    }
   }
 
   const ordered = Object.create(null);
@@ -402,7 +423,13 @@ function resolveCoverage(inventory, events) {
     return compareText(left.identity, right.identity) || compareText(left.reason, right.reason);
   });
   warnings.sort(compareText);
-  return { exercised: ordered, unknown, warnings };
+  return {
+    exercised: ordered,
+    direct_mounts: Array.from(directMounts).sort(compareText),
+    indirect_mounts: Array.from(indirectMounts).sort(compareText),
+    unknown,
+    warnings,
+  };
 }
 
 function resolveAssertions(inventory, assertions) {
@@ -550,6 +577,7 @@ function compareText(left, right) {
 
 module.exports = {
   buildInventory,
+  markMountDirectness,
   resolveCoverage,
   resolveAssertions,
   joinKey,
