@@ -27,13 +27,19 @@ class CoverageInventoryError extends Error {
 }
 
 class CoverageArtifactError extends Error {
-  constructor(target, cause) {
-    super(`mochi test: cannot write coverage artifact to ${target}: ${cause.message}. ` +
-      "Make the coverage directory writable and rerun mochi test; " +
-      "test results above are still valid.");
+  constructor(target, cause, action = "write") {
+    const location = action === "remove"
+      ? `stale coverage artifact at ${target}`
+      : `coverage artifact to ${target}`;
+    const consequence = action === "remove"
+      ? "A stale report would make this run look complete."
+      : "Test results above are still valid.";
+    super(`mochi test: cannot ${action} ${location}: ${cause.message}. ` +
+      `Make the coverage directory writable and rerun mochi test; ${consequence}`);
     this.name = "CoverageArtifactError";
     this.exitCode = 2;
     this.target = target;
+    this.action = action;
   }
 }
 
@@ -836,6 +842,40 @@ function writeCoverageArtifact(report, options = {}) {
   return { path: target, relativePath, bytes: Buffer.byteLength(payload) };
 }
 
+function removeCoverageArtifact(options = {}) {
+  if (typeof options.projectRoot !== "string" || options.projectRoot.length === 0) {
+    throw new CoverageArtifactError(
+      COVERAGE_ARTIFACT_RELATIVE_PATH,
+      new Error("project root is required"),
+      "remove",
+    );
+  }
+  const projectRoot = path.resolve(options.projectRoot);
+  const relativePath = normalizeArtifactRelative(options.relativePath);
+  const target = path.resolve(projectRoot, relativePath);
+  if (target !== projectRoot && !isWithin(projectRoot, target)) {
+    throw new CoverageArtifactError(relativePath, new Error("path escapes the project root"), "remove");
+  }
+  let entry;
+  try {
+    entry = fs.lstatSync(target);
+  } catch (error) {
+    if (error.code === "ENOENT") return { path: target, relativePath, removed: false };
+    throw new CoverageArtifactError(relativePath, error, "remove");
+  }
+  // A directory is not a completed artifact. Leave it in place so the writer
+  // still reports the real problem instead of deleting arbitrary user data.
+  if (!entry.isFile() && !entry.isSymbolicLink()) {
+    return { path: target, relativePath, removed: false };
+  }
+  try {
+    fs.unlinkSync(target);
+  } catch (error) {
+    throw new CoverageArtifactError(relativePath, error, "remove");
+  }
+  return { path: target, relativePath, removed: true };
+}
+
 let artifactWriteCount = 0;
 
 function artifactSequence() {
@@ -940,6 +980,7 @@ module.exports = {
   formatCoverageSummary,
   serializeCoverageReport,
   writeCoverageArtifact,
+  removeCoverageArtifact,
   joinKey,
   emptyCounts,
   CoverageInventoryError,

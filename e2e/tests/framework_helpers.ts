@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -20,13 +20,7 @@ export function runRubyProject(
   testFile?: string,
   options: RunRubyProjectOptions = {},
 ): string {
-  // mochi test writes its coverage artifact into the project root. Run against
-  // a temporary copy so checked-in fixtures stay clean.
-  const project = fs.mkdtempSync(path.join(os.tmpdir(), "mochi-ruby-project-"));
-  try {
-    fs.cpSync(fixture, project, { recursive: true });
-    fs.rmSync(path.join(project, "coverage"), { recursive: true, force: true });
-    options.prepareProject?.(project);
+  return withRubyProject(fixture, (project) => {
     try {
       return execFileSync(compiler, ["test", "-i", project, `--browsers=${browserName}`,
         ...(testFile ? [`--test-file=${testFile}`] : []),
@@ -35,6 +29,22 @@ export function runRubyProject(
     } catch (error: any) {
       throw new Error([error.stderr, error.stdout, error.message].filter(Boolean).join("\n"));
     }
+  }, options);
+}
+
+export function withRubyProject<T>(
+  fixture: string,
+  run: (projectDir: string) => T,
+  options: RunRubyProjectOptions = {},
+): T {
+  // mochi test writes its coverage artifact into the project root. Run against
+  // a temporary copy so checked-in fixtures stay clean.
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), "mochi-ruby-project-"));
+  try {
+    fs.cpSync(fixture, project, { recursive: true });
+    fs.rmSync(path.join(project, "coverage"), { recursive: true, force: true });
+    options.prepareProject?.(project);
+    return run(project);
   } finally {
     try {
       options.inspectProject?.(project);
@@ -42,6 +52,18 @@ export function runRubyProject(
       fs.rmSync(project, { recursive: true, force: true });
     }
   }
+}
+
+export function runMochiTest(
+  projectDir: string,
+  args: string[] = [],
+  options: { env?: NodeJS.ProcessEnv } = {},
+) {
+  return spawnSync(compiler, ["test", "-i", projectDir, ...args], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    ...options,
+  });
 }
 
 export async function withFrameworkProject<T>(run: (baseURL: string) => Promise<T>, body = "<contract-root></contract-root>"): Promise<T> {

@@ -13,6 +13,7 @@ const {
   formatCoverageSummary,
   serializeCoverageReport,
   writeCoverageArtifact,
+  removeCoverageArtifact,
   joinKey,
   CoverageInventoryError,
   CoverageArtifactError,
@@ -679,6 +680,58 @@ test("report aggregates overlapping engines against the inventory denominator", 
   );
 });
 
+test("report keys duplicate test names by file and line", () => {
+  withBundle(
+    [{
+      tag: "parent-root",
+      className: "ParentRoot",
+      package: "component:parent-root",
+      units: [unit("component:ParentRoot#mount", "mount")],
+    }],
+    {},
+    (root) => {
+      const inventory = buildInventory(root);
+      const coverage = {
+        events: [],
+        assertions: { components: [], unattributed: 0, suite_only: 0 },
+        packages: [],
+        truncated: false,
+      };
+      const records = [
+        {
+          engine: "chromium",
+          test: { name: "same name", file: "test/a_test.rb", line: 10 },
+          status: "passed",
+          coverage,
+        },
+        {
+          engine: "chromium",
+          test: { name: "same name", file: "test/a_test.rb", line: 20 },
+          status: "passed",
+          coverage,
+        },
+        {
+          engine: "chromium",
+          test: { name: "same name", file: "test/b_test.rb", line: 10 },
+          status: "passed",
+          coverage,
+        },
+      ];
+
+      const report = buildCoverageReport(inventory, { records });
+
+      assert.deepEqual(report.tests.map((record) => [record.file, record.line, record.name]), [
+        ["test/a_test.rb", 10, "same name"],
+        ["test/a_test.rb", 20, "same name"],
+        ["test/b_test.rb", 10, "same name"],
+      ]);
+      assert.equal(new Set(report.tests.map((record) => `${record.file}\0${record.line}\0${record.name}`)).size, 3);
+      for (const record of report.tests) assert.equal(record.engines.length, 1);
+      assert.deepEqual(report.union.tests, { passed: 3, failed: 0 });
+    },
+  );
+});
+
 test("report preserves partial runs and failed tests through serialization", () => {
   withBundle(
     [{
@@ -911,6 +964,65 @@ test("artifact writer replaces its target atomically and preserves unrelated fil
     assert.equal(fs.readFileSync(result.path, "utf8"), serializeCoverageReport(second));
     assert.deepEqual(fs.readdirSync(coverageDir).sort(), ["keep.txt", "mochi-coverage.json"]);
   } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("artifact remover deletes a stale report but leaves a directory target for the writer", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mochi-coverage-remove-"));
+  const coverageDir = path.join(root, "coverage");
+  const target = path.join(coverageDir, "mochi-coverage.json");
+  const keep = path.join(coverageDir, "keep.txt");
+  try {
+    fs.mkdirSync(coverageDir);
+    fs.writeFileSync(target, "{\"schema_version\":1,\"stale\":true}\n");
+    fs.writeFileSync(keep, "keep\n");
+
+    assert.deepEqual(removeCoverageArtifact({ projectRoot: root }), {
+      path: target,
+      relativePath: COVERAGE_ARTIFACT_RELATIVE_PATH,
+      removed: true,
+    });
+    assert.equal(fs.existsSync(target), false);
+    assert.equal(fs.readFileSync(keep, "utf8"), "keep\n");
+    assert.equal(removeCoverageArtifact({ projectRoot: root }).removed, false);
+
+    fs.mkdirSync(target);
+    assert.equal(removeCoverageArtifact({ projectRoot: root }).removed, false);
+    assert.equal(fs.statSync(target).isDirectory(), true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("artifact remover reports a read-only directory and keeps the stale report", (t) => {
+  if (typeof process.getuid === "function" && process.getuid() === 0) {
+    t.skip("root ignores directory permissions");
+    return;
+  }
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mochi-coverage-remove-readonly-"));
+  const coverageDir = path.join(root, "coverage");
+  const target = path.join(coverageDir, "mochi-coverage.json");
+  try {
+    fs.mkdirSync(coverageDir);
+    fs.writeFileSync(target, "previous\n");
+    fs.chmodSync(coverageDir, 0o555);
+
+    assert.throws(
+      () => removeCoverageArtifact({ projectRoot: root }),
+      (error) => {
+        assert.ok(error instanceof CoverageArtifactError);
+        assert.equal(error.exitCode, 2);
+        assert.equal(error.action, "remove");
+        assert.equal(error.target, COVERAGE_ARTIFACT_RELATIVE_PATH);
+        assert.match(error.message, /cannot remove stale coverage artifact/);
+        assert.match(error.message, /EACCES|permission denied/);
+        return true;
+      },
+    );
+    assert.equal(fs.readFileSync(target, "utf8"), "previous\n");
+  } finally {
+    fs.chmodSync(coverageDir, 0o755);
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

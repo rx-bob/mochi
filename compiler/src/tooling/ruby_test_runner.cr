@@ -10,12 +10,23 @@ class RubyTestRunner
   COVERAGE_HELPER = {{ read_file("#{__DIR__}/../../../e2e/mochi_coverage.cjs") }}
 
   def run(project_path : String, browsers = "chromium,firefox,webkit", test_file : String? = nil, coverage : Bool = true) : Int32
+    project_root = File.expand_path(project_path)
+    artifact_path = File.join(project_root, "coverage", "mochi-coverage.json")
+    begin
+      # A failed run must not leave an earlier report looking current. Delete
+      # only a regular file: a directory is a real write error the runner must
+      # still report, not disposable output.
+      File.delete(artifact_path) if File.file?(artifact_path)
+    rescue ex
+      STDERR.puts "mochi test: cannot remove stale coverage artifact #{artifact_path}: #{ex.message}"
+      return 2
+    end
+
     selected = browsers == "all" ? %w[chromium firefox webkit] : browsers.split(",").map(&.strip)
     unless !selected.empty? && selected.uniq == selected && (selected - %w[chromium firefox webkit]).empty?
       STDERR.puts "mochi test: unsupported browser selection '#{browsers}'; choose chromium, firefox, webkit, or all"
       return 2
     end
-    project_root = File.expand_path(project_path)
     test_dir = File.join(project_root, "test")
     unless File.directory?(File.join(project_root, "lib"))
       STDERR.puts "mochi test: #{project_root} has no lib/ directory"

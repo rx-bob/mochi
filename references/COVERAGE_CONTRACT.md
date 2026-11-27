@@ -23,8 +23,9 @@ mochi test -i PROJECT [--browsers=chromium,firefox,webkit|all]
 
 The project must contain `lib/` and `test/`. A missing project directory,
 unsupported browser name, missing test directory, unavailable test dependency,
-missing coverage inventory, browser launch failure, or artifact write failure
-exits 2. A completed run exits 1 when any test failed and 0 otherwise.
+missing coverage inventory, browser launch failure, stale artifact removal
+failure, or artifact write failure exits 2. A completed run exits 1 when any
+test failed and 0 otherwise.
 
 Coverage is built into the isolated test bundle only. Production builds from
 `mochi -i` do not contain coverage inventory.
@@ -35,8 +36,10 @@ The canonical artifact path is `coverage/mochi-coverage.json`, relative to the
 project root selected by `-i`. The generated project `.gitignore` contains
 `coverage/`; the directory is disposable output, not source.
 
-A covered run writes the artifact and prints a summary. `--no-coverage` writes
-no artifact and prints no coverage summary. The summary names the same path:
+A covered run first removes the previous artifact, then writes the new one and
+prints a summary. `--no-coverage` also removes a previous artifact and prints no
+coverage summary, so a disabled or failed run cannot be mistaken for fresh
+coverage. The summary names the same path:
 
 ```text
 Coverage (behavioral)
@@ -53,6 +56,14 @@ The artifact replaces the previous file atomically. It contains no timestamp,
 artifacts. Durations remain in the terminal summary and in the in-memory report
 only. There is no history, merge, or accumulation across runs. An artifact write
 failure exits 2 and still prints the summary.
+
+A run that fails before collection finishes leaves no artifact. The previous
+file is removed before validation, recording, compilation, inventory, browser
+launch, and server startup. A recorder failure, missing test files, a
+non-matching `--test-file`, inventory failure, browser launch failure, or server
+failure therefore cannot leave an earlier report looking current. The writer
+also writes a temporary file and renames it into place, so a write failure never
+leaves a truncated report.
 
 ## Unit kinds and IDs
 
@@ -117,8 +128,9 @@ drain after the test settles, before the page closes.
 
 Events are deduplicated within one test. The loader caps recording at 20,000
 events per test and sets `truncated: true` in that test's engine record when the
-cap is reached. A drain failure produces an explicit empty-coverage warning
-instead of silently reporting zero units.
+cap is reached. A page crash or drain failure marks the test failed, keeps any
+partial events the drain returned, and attaches an explicit warning instead of
+silently reporting zero units.
 
 `direct_mounts` and `indirect_mounts` are sorted component class names. A mount
 is direct only when an explicit `mount "<tag>"` step selected that component.
@@ -161,10 +173,12 @@ distinct tests by aggregate status, while each engine's `tests` counts that
 engine's records. Every engine and the union use `inventory.units` as their
 denominator, so overlapping engines do not inflate percentages.
 
-`tests` contains one record per test, sorted by file, line, and name. Each
-record has a test-level `status` and an `engines` array sorted by engine.
-A test status is `failed` when any engine failed. A test record without
-coverage data produces a warning instead of silently inventing zeroes.
+`tests` contains one record per test, sorted by file, line, and name. Test
+identity is file, line, and name together, so duplicate test names in different
+files or on different lines remain distinct. Each record has a test-level
+`status` and an `engines` array sorted by engine. A test status is `failed` when
+any engine failed. A test record without coverage data produces a warning
+instead of silently inventing zeroes.
 
 ## Partial runs and failed tests
 

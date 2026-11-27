@@ -228,6 +228,38 @@ test("runner reports an artifact write failure with exit 2 and keeps the summary
   }
 });
 
+test("runner removes a stale artifact and exits 2 when the browser cannot launch", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mochi-runner-launch-failure-"));
+  const browsers = fs.mkdtempSync(path.join(os.tmpdir(), "mochi-runner-no-browsers-"));
+  const artifact = path.join(root, "coverage", "mochi-coverage.json");
+  try {
+    const { bundle, plan } = writeCoverageBundle(root);
+    fs.mkdirSync(path.dirname(artifact), { recursive: true });
+    fs.writeFileSync(artifact, "{\"schema_version\":1,\"stale\":true}\n");
+
+    const result = spawnSync(process.execPath, [
+      path.join(__dirname, "../../e2e/mochi_test_runner.cjs"),
+      bundle,
+      plan,
+      "chromium",
+      "coverage",
+      "full",
+      root,
+    ], {
+      encoding: "utf8",
+      env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: browsers },
+    });
+
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /mochi test: chromium is unavailable/);
+    assert.match(result.stderr, /npx playwright install chromium/);
+    assert.equal(fs.existsSync(artifact), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(browsers, { recursive: true, force: true });
+  }
+});
+
 function coveragePage({ coverage = null, drainError = null, inspectResult = null } = {}) {
   const page = new EventEmitter();
   const initScripts = [];
@@ -633,7 +665,9 @@ test("runner counts download and expect_error assertions as suite-only", async (
 });
 
 test("runner counts pointer release assertions as unattributed", async () => {
-  const harness = coveragePage();
+  const harness = coveragePage({
+    coverage: { enabled: true, events: [], packages: [], truncated: false },
+  });
   const result = await runCase(harness.driver, "chromium", "http://127.0.0.1", {
     name: "pointer assertion",
     ruby_file: "coverage_test.rb",
@@ -652,16 +686,49 @@ test("runner counts pointer release assertions as unattributed", async () => {
   });
 });
 
-test("runner reports an explicit empty coverage warning when the drain fails", async () => {
+test("runner fails with an explicit warning when the page crashes before coverage drains", async (t) => {
+  const log = t.mock.method(console, "log", () => {});
   const harness = coveragePage({ drainError: new Error("Target crashed") });
-  const result = await runCase(harness.driver, "chromium", "http://127.0.0.1", {
-    name: "coverage crash", ruby_file: "coverage_test.rb", line: 9, steps: [],
-  }, { coverage: true });
+  let failure = null;
+  try {
+    await runCase(harness.driver, "chromium", "http://127.0.0.1", {
+      name: "coverage crash", ruby_file: "coverage_test.rb", line: 9, steps: [],
+    }, { coverage: true });
+  } catch (error) {
+    failure = error;
+  }
 
-  assert.equal(result.status, "passed");
-  assert.equal(result.coverage.enabled, true);
-  assert.deepEqual(result.coverage.events, []);
-  assert.match(result.coverage.warning, /coverage drain failed: Target crashed/);
+  assert.match(failure.message, /coverage_test\.rb:9: coverage drain failed: Target crashed/);
+  assert.equal(failure.result.status, "failed");
+  assert.equal(failure.result.coverage.enabled, true);
+  assert.deepEqual(failure.result.coverage.events, []);
+  assert.match(failure.result.coverage.warning, /coverage drain failed: Target crashed/);
+  assert.equal(log.mock.calls.some((call) => String(call.arguments[0]).startsWith("PASS ")), false);
+  assert.equal(harness.closed(), true);
+});
+
+test("runner keeps partial events with a failed status when a drain is incomplete", async () => {
+  const partial = {
+    enabled: true,
+    events: [{ kind: "handler", component: "MyCounter", method: "increment" }],
+    packages: [],
+    truncated: false,
+    warning: "coverage drain failed: Target crashed",
+  };
+  const harness = coveragePage({ coverage: partial });
+  let failure = null;
+  try {
+    await runCase(harness.driver, "chromium", "http://127.0.0.1", {
+      name: "coverage crash", ruby_file: "coverage_test.rb", line: 9, steps: [],
+    }, { coverage: true });
+  } catch (error) {
+    failure = error;
+  }
+
+  assert.match(failure.message, /coverage_test\.rb:9: coverage drain failed: Target crashed/);
+  assert.equal(failure.result.status, "failed");
+  assert.deepEqual(failure.result.coverage.events, partial.events);
+  assert.equal(failure.result.coverage.warning, partial.warning);
   assert.equal(harness.closed(), true);
 });
 

@@ -772,7 +772,6 @@ async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
     if (expectedError !== null) throw new Error(`${expectationOrigin}: expect_error must be followed by an action`);
     await settleFrames(page);
     assertDiagnostics(await drainDiagnostics(), origin);
-    console.log(`PASS [${browserName}] ${testCase.name}`);
     status = "passed";
   } catch (error) {
     failure = error.message.startsWith(`${origin}:`) ? error : new Error(`${origin}: ${error.message}`);
@@ -783,6 +782,10 @@ async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
         ...coverage,
         events: coverageHelper.markMountDirectness(coverage.events, explicitMountTags),
       };
+      if (coverage.warning) {
+        status = "failed";
+        if (!failure) failure = new Error(`${origin}: ${coverage.warning}`);
+      }
     }
     const assertions = {
       components: assertionCoverage.components.slice(),
@@ -814,6 +817,7 @@ async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
     }
   }
   if (failure) throw failure;
+  if (status === "passed") console.log(`PASS [${browserName}] ${testCase.name}`);
   return result;
 }
 
@@ -828,7 +832,23 @@ async function main() {
   }
   const coverageEnabled = coverageOption !== "no-coverage";
   const partialRun = partialOption === "partial";
-  const plan = JSON.parse(fs.readFileSync(planPath, "utf8"));
+  if (projectRoot) {
+    try {
+      coverageHelper.removeCoverageArtifact({ projectRoot });
+    } catch (error) {
+      console.error(error.message);
+      process.exitCode = Number.isInteger(error.exitCode) ? error.exitCode : 2;
+      return;
+    }
+  }
+  let plan;
+  try {
+    plan = JSON.parse(fs.readFileSync(planPath, "utf8"));
+  } catch (error) {
+    console.error(`mochi test: cannot read test plan ${planPath}: ${error.message}`);
+    process.exitCode = 2;
+    return;
+  }
   let inventory = null;
   if (coverageEnabled) {
     try {
@@ -866,10 +886,16 @@ async function main() {
   let failed = false;
   const coverageRecords = [];
   try {
-    await new Promise((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", resolve);
-    });
+    try {
+      await new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", resolve);
+      });
+    } catch (error) {
+      console.error(`mochi test: cannot start the test server: ${error.message}`);
+      process.exitCode = 2;
+      return;
+    }
     const address = server.address();
     const baseUrl = `http://127.0.0.1:${address.port}`;
     for (const browserName of browserList.split(",").map((name) => name.trim()).filter(Boolean)) {
@@ -907,7 +933,13 @@ async function main() {
           }
         }
       } finally {
-        await browser.close();
+        try {
+          await browser.close();
+        } catch (error) {
+          console.error(`mochi test: ${browserName} could not close cleanly: ${error.message}`);
+          process.exitCode = 2;
+          return;
+        }
       }
     }
   } finally {
@@ -916,20 +948,27 @@ async function main() {
   let artifactPath = null;
   let artifactFailure = null;
   if (coverageEnabled && inventory) {
-    const report = coverageHelper.buildCoverageReport(inventory, {
-      partial_run: partialRun,
-      records: coverageRecords,
-      project_root: projectRoot,
-    });
-    if (projectRoot) {
-      try {
-        artifactPath = coverageHelper.writeCoverageArtifact(report, { projectRoot }).relativePath;
-      } catch (error) {
-        artifactFailure = error;
+    try {
+      const report = coverageHelper.buildCoverageReport(inventory, {
+        partial_run: partialRun,
+        records: coverageRecords,
+        project_root: projectRoot,
+      });
+      if (projectRoot) {
+        try {
+          artifactPath = coverageHelper.writeCoverageArtifact(report, { projectRoot }).relativePath;
+        } catch (error) {
+          artifactFailure = error;
+        }
       }
+      const summary = coverageHelper.formatCoverageSummary(report, { inventory, reportPath: artifactPath });
+      if (summary) console.log(summary);
+    } catch (error) {
+      const message = error.message || String(error);
+      console.error(message.startsWith("mochi test:") ? message : `mochi test: cannot build coverage report: ${message}`);
+      process.exitCode = 2;
+      return;
     }
-    const summary = coverageHelper.formatCoverageSummary(report, { inventory, reportPath: artifactPath });
-    if (summary) console.log(summary);
   }
   if (artifactFailure) {
     console.error(artifactFailure.message);

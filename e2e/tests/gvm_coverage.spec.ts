@@ -1,7 +1,8 @@
 import { test, expect } from "@playwright/test";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { runRubyProject, withCompiledProject } from "./framework_helpers";
+import { runMochiTest, runRubyProject, withCompiledProject, withRubyProject } from "./framework_helpers";
 
 const fixture = path.resolve(__dirname, "../fixtures/ui_contracts");
 const coverageTest = "coverage_test.rb";
@@ -26,6 +27,13 @@ test.beforeEach(({ browserName }) => {
 function readArtifact(project: string): any | null {
   const file = path.join(project, "coverage", "mochi-coverage.json");
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
+}
+
+function seedStaleArtifact(project: string): string {
+  const file = path.join(project, "coverage", "mochi-coverage.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, "{\"schema_version\":1,\"stale\":true}\n");
+  return file;
 }
 
 function onlyCoverageTest(project: string) {
@@ -92,6 +100,7 @@ test("--no-coverage writes no artifact and prints no summary", async () => {
   let hasArtifact = true;
   const output = runRubyProject(fixture, "chromium", coverageTest, {
     coverage: false,
+    prepareProject: seedStaleArtifact,
     inspectProject: (project) => {
       hasArtifact = fs.existsSync(path.join(project, "coverage", "mochi-coverage.json"));
     },
@@ -100,6 +109,111 @@ test("--no-coverage writes no artifact and prints no summary", async () => {
   expect(hasArtifact).toBe(false);
   expect(output).not.toContain("Coverage (behavioral)");
   expect(output).toContain("PASS [chromium]");
+});
+
+test("recorder failure removes a stale artifact and reports the Ruby error", () => {
+  test.setTimeout(60_000);
+  withRubyProject(fixture, (project) => {
+    const testDir = path.join(project, "test");
+    for (const entry of fs.readdirSync(testDir)) {
+      fs.rmSync(path.join(testDir, entry), { recursive: true, force: true });
+    }
+    fs.writeFileSync(path.join(testDir, "broken_test.rb"), [
+      'Mochi::Test.test("broken recorder") do',
+      '  mount "nested-form-root"',
+      "",
+    ].join("\n"));
+    const stale = seedStaleArtifact(project);
+
+    const result = runMochiTest(project, ["--browsers=chromium"]);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("broken_test.rb");
+    expect(fs.existsSync(stale)).toBe(false);
+  });
+});
+
+test("missing Ruby test files keep the abort and remove a stale artifact", () => {
+  test.setTimeout(60_000);
+  withRubyProject(fixture, (project) => {
+    const testDir = path.join(project, "test");
+    for (const entry of fs.readdirSync(testDir)) {
+      fs.rmSync(path.join(testDir, entry), { recursive: true, force: true });
+    }
+    const stale = seedStaleArtifact(project);
+
+    const result = runMochiTest(project, ["--browsers=chromium"]);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/no \*_test\.rb files found under/);
+    expect(fs.existsSync(stale)).toBe(false);
+  });
+});
+
+test("--test-file with no match keeps the recorder error and removes a stale artifact", () => {
+  test.setTimeout(60_000);
+  withRubyProject(fixture, (project) => {
+    const stale = seedStaleArtifact(project);
+
+    const result = runMochiTest(project, [
+      "--browsers=chromium",
+      "--test-file=missing_test.rb",
+    ]);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/no Ruby test file 'missing_test\.rb'/);
+    expect(fs.existsSync(stale)).toBe(false);
+  });
+});
+
+test("browser launch failure exits 2 and removes a stale artifact", () => {
+  test.setTimeout(120_000);
+  const noBrowsers = fs.mkdtempSync(path.join(os.tmpdir(), "mochi-no-browsers-"));
+  try {
+    withRubyProject(fixture, (project) => {
+      onlyCoverageTest(project);
+      const stale = seedStaleArtifact(project);
+
+      const result = runMochiTest(project, ["--browsers=chromium"], {
+        env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: noBrowsers },
+      });
+
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain("chromium is unavailable");
+      expect(result.stderr).toContain("npx playwright install chromium");
+      expect(fs.existsSync(stale)).toBe(false);
+    });
+  } finally {
+    fs.rmSync(noBrowsers, { recursive: true, force: true });
+  }
+});
+
+test("a second identical run replaces the first artifact without truncation", () => {
+  test.setTimeout(240_000);
+  withRubyProject(fixture, (project) => {
+    onlyCoverageTest(project);
+    const file = path.join(project, "coverage", "mochi-coverage.json");
+
+    const first = runMochiTest(project, ["--browsers=chromium"]);
+    expect(first.status, first.stderr).toBe(0);
+    const firstBytes = fs.readFileSync(file, "utf8");
+    const firstArtifact = JSON.parse(firstBytes);
+    expect(firstArtifact.schema_version).toBe(1);
+    expect(firstArtifact.tests).toHaveLength(1);
+
+    const second = runMochiTest(project, ["--browsers=chromium"]);
+    expect(second.status, second.stderr).toBe(0);
+    const secondBytes = fs.readFileSync(file, "utf8");
+    const secondArtifact = JSON.parse(secondBytes);
+
+    expect(secondBytes).toBe(firstBytes);
+    expect(secondArtifact.schema_version).toBe(1);
+    expect(secondArtifact.tests).toHaveLength(1);
+    expect(secondArtifact.tests[0].engines).toHaveLength(1);
+    expect(secondArtifact.tests[0].engines[0].exercised.units).toBeGreaterThan(0);
+    expect(fs.readdirSync(path.dirname(file)).filter((name) => name.startsWith(".mochi-coverage-")))
+      .toEqual([]);
+  });
 });
 
 test("a failing test still writes a failed artifact with evidence", async () => {
