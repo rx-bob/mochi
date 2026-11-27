@@ -3,6 +3,11 @@ const path = require("node:path");
 
 const MANIFEST_SCHEMA_VERSION = 3;
 const COVERAGE_SCHEMA_VERSION = 1;
+const REPORT_SCHEMA_VERSION = 1;
+const REPORT_WARNINGS_LIMIT = 100;
+const REPORT_UNKNOWN_LIMIT = 50;
+const TEST_WARNINGS_LIMIT = 25;
+const COVERAGE_ARTIFACT_RELATIVE_PATH = "coverage/mochi-coverage.json";
 const UNIT_KINDS = Object.freeze([
   "mount",
   "handler",
@@ -18,6 +23,17 @@ class CoverageInventoryError extends Error {
     super(message);
     this.name = "CoverageInventoryError";
     this.exitCode = 2;
+  }
+}
+
+class CoverageArtifactError extends Error {
+  constructor(target, cause) {
+    super(`mochi test: cannot write coverage artifact to ${target}: ${cause.message}. ` +
+      "Make the coverage directory writable and rerun mochi test; " +
+      "test results above are still valid.");
+    this.name = "CoverageArtifactError";
+    this.exitCode = 2;
+    this.target = target;
   }
 }
 
@@ -496,6 +512,7 @@ function buildCoverageReport(inventory, run) {
   requireResolvedInventory(inventory);
   const input = run && typeof run === "object" && !Array.isArray(run) ? run : {};
   const records = Array.isArray(input.records) ? input.records : [];
+  const projectRoot = typeof input.project_root === "string" ? input.project_root : "";
   const total = inventory.totals.units;
   const tests = new Map();
   const engines = new Map();
@@ -519,9 +536,10 @@ function buildCoverageReport(inventory, run) {
       ? record.test
       : record;
     const name = typeof source.name === "string" ? source.name : "";
-    const file = typeof source.file === "string"
+    const rawFile = typeof source.file === "string"
       ? source.file
       : (typeof source.ruby_file === "string" ? source.ruby_file : "");
+    const file = relativeTestFile(rawFile, projectRoot);
     const line = Number.isInteger(source.line) && source.line > 0 ? source.line : 0;
     const key = `${file}\0${line}\0${name}`;
     let test = tests.get(key);
@@ -547,6 +565,9 @@ function buildCoverageReport(inventory, run) {
     const packages = reportPackagesFrom(coverage ? coverage.packages : []);
     const status = record.status === "passed" ? "passed" : "failed";
     const duration = nonNegativeInteger(record.duration_ms);
+    const cappedWarnings = capList([...warnings].sort(compareText), TEST_WARNINGS_LIMIT);
+    const cappedCoverageUnknown = capList(resolved.unknown, REPORT_UNKNOWN_LIMIT);
+    const cappedAssertionUnknown = capList(asserted.unknown, REPORT_UNKNOWN_LIMIT);
 
     test.engines.push({
       engine,
@@ -558,10 +579,15 @@ function buildCoverageReport(inventory, run) {
       indirect_mounts: resolved.indirect_mounts.slice(),
       packages,
       truncated: !!(coverage && coverage.truncated === true),
-      warnings: [...warnings].sort(compareText),
+      warnings: cappedWarnings.values,
+      warnings_omitted: cappedWarnings.omitted,
       unknown: {
-        coverage: resolved.unknown,
-        assertions: asserted.unknown,
+        coverage: cappedCoverageUnknown.values,
+        assertions: cappedAssertionUnknown.values,
+      },
+      unknown_omitted: {
+        coverage: cappedCoverageUnknown.omitted,
+        assertions: cappedAssertionUnknown.omitted,
       },
     });
 
@@ -608,7 +634,10 @@ function buildCoverageReport(inventory, run) {
       indirect_mounts: [...aggregate.indirect].sort(compareText),
     }));
 
+  const cappedReportWarnings = capList([...reportWarnings].sort(compareText), REPORT_WARNINGS_LIMIT);
+
   return {
+    schema_version: REPORT_SCHEMA_VERSION,
     partial_run: input.partial_run === true,
     engines: orderedEngines,
     union: {
@@ -636,7 +665,17 @@ function buildCoverageReport(inventory, run) {
     },
     tests: orderedTests,
     packages: [...reportPackages.values()].sort((left, right) => compareText(left.id, right.id)),
-    warnings: [...reportWarnings].sort(compareText),
+    warnings: cappedReportWarnings.values,
+    warnings_omitted: cappedReportWarnings.omitted,
+  };
+}
+
+function capList(values, limit) {
+  const list = Array.isArray(values) ? values : [];
+  const count = Number.isInteger(limit) && limit > 0 ? limit : 0;
+  return {
+    values: list.slice(0, count),
+    omitted: Math.max(0, list.length - count),
   };
 }
 
@@ -740,6 +779,75 @@ function nonNegativeInteger(value) {
   return Number.isInteger(value) && value >= 0 ? value : 0;
 }
 
+function relativeTestFile(file, projectRoot) {
+  if (!projectRoot || !path.isAbsolute(file)) return file;
+  const relative = path.relative(path.resolve(projectRoot), file);
+  if (relative.length === 0 || relative.startsWith("..") || path.isAbsolute(relative)) return file;
+  return relative.split(path.sep).join("/");
+}
+
+function serializeCoverageReport(report) {
+  // Wall-clock durations vary between otherwise identical suites. They stay in
+  // the in-memory report for the terminal summary but must not reach the
+  // durable artifact, which is required to be byte-identical across runs.
+  return `${JSON.stringify(artifactReport(report), null, 2)}\n`;
+}
+
+function artifactReport(value) {
+  if (Array.isArray(value)) return value.map(artifactReport);
+  if (!value || typeof value !== "object") return value;
+  const copy = {};
+  for (const [key, child] of Object.entries(value)) {
+    if (key === "duration_ms") continue;
+    copy[key] = artifactReport(child);
+  }
+  return copy;
+}
+
+function writeCoverageArtifact(report, options = {}) {
+  if (typeof options.projectRoot !== "string" || options.projectRoot.length === 0) {
+    throw new CoverageArtifactError(COVERAGE_ARTIFACT_RELATIVE_PATH, new Error("project root is required"));
+  }
+  const projectRoot = path.resolve(options.projectRoot);
+  const relativePath = normalizeArtifactRelative(options.relativePath);
+  const target = path.resolve(projectRoot, relativePath);
+  if (target !== projectRoot && !isWithin(projectRoot, target)) {
+    throw new CoverageArtifactError(relativePath, new Error("path escapes the project root"));
+  }
+  const payload = serializeCoverageReport(report);
+  const directory = path.dirname(target);
+  const temp = path.join(directory, `.mochi-coverage-${process.pid}-${artifactSequence()}.tmp`);
+  try {
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(temp, payload, { encoding: "utf8", mode: 0o644 });
+    fs.renameSync(temp, target);
+  } catch (error) {
+    try {
+      fs.unlinkSync(temp);
+    } catch (ignored) {
+      // The failed write may not have created a temporary file.
+    }
+    throw error instanceof CoverageArtifactError ? error : new CoverageArtifactError(relativePath, error);
+  }
+  return { path: target, relativePath, bytes: Buffer.byteLength(payload) };
+}
+
+let artifactWriteCount = 0;
+
+function artifactSequence() {
+  artifactWriteCount += 1;
+  return artifactWriteCount;
+}
+
+function normalizeArtifactRelative(value) {
+  const raw = typeof value === "string" && value.length > 0 ? value : COVERAGE_ARTIFACT_RELATIVE_PATH;
+  const relative = raw.split(path.sep).join("/");
+  if (path.posix.isAbsolute(relative) || relative.split("/").includes("..") || relative === ".") {
+    throw new CoverageArtifactError(relative, new Error("path must stay inside the project root"));
+  }
+  return relative;
+}
+
 function unknownReason(inventory, event) {
   const component = typeof event.component === "string" ? event.component : "";
   if (!component || !Object.prototype.hasOwnProperty.call(inventory.byComponent, component)) {
@@ -826,10 +934,18 @@ module.exports = {
   resolveAssertions,
   buildCoverageReport,
   formatCoverageSummary,
+  serializeCoverageReport,
+  writeCoverageArtifact,
   joinKey,
   emptyCounts,
   CoverageInventoryError,
+  CoverageArtifactError,
   UNIT_KINDS,
   MANIFEST_SCHEMA_VERSION,
   COVERAGE_SCHEMA_VERSION,
+  REPORT_SCHEMA_VERSION,
+  REPORT_WARNINGS_LIMIT,
+  REPORT_UNKNOWN_LIMIT,
+  TEST_WARNINGS_LIMIT,
+  COVERAGE_ARTIFACT_RELATIVE_PATH,
 };

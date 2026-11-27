@@ -11,8 +11,16 @@ const {
   resolveAssertions,
   buildCoverageReport,
   formatCoverageSummary,
+  serializeCoverageReport,
+  writeCoverageArtifact,
   joinKey,
   CoverageInventoryError,
+  CoverageArtifactError,
+  REPORT_SCHEMA_VERSION,
+  REPORT_WARNINGS_LIMIT,
+  REPORT_UNKNOWN_LIMIT,
+  TEST_WARNINGS_LIMIT,
+  COVERAGE_ARTIFACT_RELATIVE_PATH,
 } = require("../../e2e/mochi_coverage.cjs");
 
 test("inventory includes every descriptor, including a component no test mounts", () => {
@@ -825,6 +833,196 @@ test("summary sorts top gaps and caps them at five", () => {
 
   assert.match(summary, /^  top gaps     A#mount, B#mount, C#mount, D#mount, E#mount$/m);
   assert.doesNotMatch(summary, /F#mount/);
+});
+
+test("report serialization is deterministic and carries the artifact schema version", () => {
+  withBundle(
+    [{
+      tag: "artifact-root",
+      className: "ArtifactRoot",
+      units: [
+        unit("component:ArtifactRoot#mount", "mount"),
+        unit("component:ArtifactRoot#handler:next", "handler", { method: "next" }, 2),
+      ],
+    }],
+    {},
+    (root) => {
+      const inventory = buildInventory(root);
+      const report = buildCoverageReport(inventory, {
+        partial_run: false,
+        project_root: root,
+        records: [{
+          engine: "chromium",
+          test: { name: "artifact test", file: path.join(root, "test/artifact_test.rb"), line: 3 },
+          status: "passed",
+          duration_ms: 12,
+          coverage: {
+            events: [
+              { kind: "mount", component: "ArtifactRoot", direct: true },
+              { kind: "handler", component: "ArtifactRoot", method: "next" },
+            ],
+            assertions: { components: ["ArtifactRoot"] },
+            packages: [],
+            truncated: false,
+          },
+        }],
+      });
+
+      const serialized = serializeCoverageReport(report);
+      assert.equal(serialized, serializeCoverageReport(report));
+      assert.ok(serialized.endsWith("\n"));
+      assert.doesNotMatch(serialized, /"(?:generated_at|timestamp|duration_ms)"/);
+      const parsed = JSON.parse(serialized);
+      assert.equal(Object.keys(parsed)[0], "schema_version");
+      assert.equal(parsed.schema_version, REPORT_SCHEMA_VERSION);
+      assert.equal(parsed.warnings_omitted, 0);
+      assert.equal(parsed.tests[0].file, "test/artifact_test.rb");
+
+      const slower = JSON.parse(JSON.stringify(report));
+      slower.union.duration_ms = 99999;
+      slower.engines[0].duration_ms = 99999;
+      slower.tests[0].engines[0].duration_ms = 99999;
+      assert.equal(serializeCoverageReport(slower), serialized);
+    },
+  );
+});
+
+test("artifact writer replaces its target atomically and preserves unrelated files", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mochi-coverage-artifact-"));
+  const coverageDir = path.join(root, "coverage");
+  const keep = path.join(coverageDir, "keep.txt");
+  try {
+    fs.mkdirSync(coverageDir);
+    fs.writeFileSync(keep, "keep\n");
+    const first = {
+      schema_version: REPORT_SCHEMA_VERSION,
+      partial_run: false,
+      warnings: [],
+      warnings_omitted: 0,
+    };
+
+    const result = writeCoverageArtifact(first, { projectRoot: root });
+    assert.equal(result.relativePath, COVERAGE_ARTIFACT_RELATIVE_PATH);
+    assert.equal(fs.readFileSync(result.path, "utf8"), serializeCoverageReport(first));
+    assert.equal(fs.readFileSync(keep, "utf8"), "keep\n");
+
+    const second = { ...first, partial_run: true };
+    writeCoverageArtifact(second, { projectRoot: root });
+    assert.equal(fs.readFileSync(result.path, "utf8"), serializeCoverageReport(second));
+    assert.deepEqual(fs.readdirSync(coverageDir).sort(), ["keep.txt", "mochi-coverage.json"]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("artifact writer reports a read-only target without truncating the previous report", (t) => {
+  if (typeof process.getuid === "function" && process.getuid() === 0) {
+    t.skip("root ignores directory permissions");
+    return;
+  }
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mochi-coverage-readonly-"));
+  const coverageDir = path.join(root, "coverage");
+  const target = path.join(coverageDir, "mochi-coverage.json");
+  try {
+    fs.mkdirSync(coverageDir);
+    fs.writeFileSync(target, "previous\n");
+    fs.chmodSync(coverageDir, 0o555);
+
+    assert.throws(
+      () => writeCoverageArtifact({ schema_version: REPORT_SCHEMA_VERSION }, { projectRoot: root }),
+      (error) => {
+        assert.ok(error instanceof CoverageArtifactError);
+        assert.equal(error.exitCode, 2);
+        assert.equal(error.target, COVERAGE_ARTIFACT_RELATIVE_PATH);
+        assert.match(error.message, /coverage\/mochi-coverage\.json/);
+        assert.match(error.message, /EACCES|permission denied/);
+        return true;
+      },
+    );
+    assert.equal(fs.readFileSync(target, "utf8"), "previous\n");
+    assert.deepEqual(fs.readdirSync(coverageDir), ["mochi-coverage.json"]);
+  } finally {
+    fs.chmodSync(coverageDir, 0o755);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("artifact writer reports a directory target and removes its temporary file", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mochi-coverage-dir-target-"));
+  const coverageDir = path.join(root, "coverage");
+  try {
+    fs.mkdirSync(path.join(coverageDir, "mochi-coverage.json"), { recursive: true });
+
+    assert.throws(
+      () => writeCoverageArtifact({ schema_version: REPORT_SCHEMA_VERSION }, { projectRoot: root }),
+      (error) => {
+        assert.ok(error instanceof CoverageArtifactError);
+        assert.equal(error.exitCode, 2);
+        assert.equal(error.target, COVERAGE_ARTIFACT_RELATIVE_PATH);
+        assert.match(error.message, /coverage\/mochi-coverage\.json/);
+        return true;
+      },
+    );
+    assert.deepEqual(fs.readdirSync(coverageDir), ["mochi-coverage.json"]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("report caps warnings and unknown identities deterministically", () => {
+  withBundle(
+    [{
+      tag: "bounded-root",
+      className: "BoundedRoot",
+      units: [unit("component:BoundedRoot#mount", "mount")],
+    }],
+    {},
+    (root) => {
+      const inventory = buildInventory(root);
+      const records = Array.from({ length: REPORT_WARNINGS_LIMIT + 20 }, (_, index) => ({
+        engine: "chromium",
+        test: { name: `warning ${String(index).padStart(3, "0")}`, file: "test/warnings_test.rb", line: index + 1 },
+        status: "passed",
+        duration_ms: 1,
+        coverage: {
+          events: [],
+          assertions: null,
+          packages: [],
+          truncated: false,
+          warning: `warning:${String(index).padStart(3, "0")}`,
+        },
+      }));
+      const report = buildCoverageReport(inventory, { records });
+
+      assert.equal(report.warnings.length, REPORT_WARNINGS_LIMIT);
+      assert.equal(report.warnings_omitted, 20);
+      assert.deepEqual(report.warnings, report.warnings.slice().sort());
+
+      const unknown = buildCoverageReport(inventory, {
+        records: [{
+          engine: "chromium",
+          test: { name: "unknown identities", file: "test/unknown_test.rb", line: 1 },
+          status: "passed",
+          duration_ms: 1,
+          coverage: {
+            events: Array.from({ length: REPORT_UNKNOWN_LIMIT + 20 }, (_, index) => ({
+              kind: "handler",
+              component: "MissingRoot",
+              method: `method_${String(index).padStart(3, "0")}`,
+            })),
+            assertions: null,
+            packages: [],
+            truncated: false,
+          },
+        }],
+      });
+      const engine = unknown.tests[0].engines[0];
+      assert.equal(engine.unknown.coverage.length, REPORT_UNKNOWN_LIMIT);
+      assert.equal(engine.unknown_omitted.coverage, 20);
+      assert.equal(engine.warnings.length, TEST_WARNINGS_LIMIT);
+      assert.equal(engine.warnings_omitted, 45);
+    },
+  );
 });
 
 test("assertion resolver rejects a missing inventory", () => {

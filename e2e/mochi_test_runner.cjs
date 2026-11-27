@@ -819,10 +819,10 @@ async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
 
 async function main() {
   const [bundleDir, planPath, browserList = "chromium,firefox,webkit", coverageOption = "coverage",
-    partialOption = "full"] = process.argv.slice(2);
+    partialOption = "full", projectRoot = ""] = process.argv.slice(2);
   if (!bundleDir || !planPath) {
     console.error("usage: mochi_test_runner.cjs <bundle-dir> <test-plan.json> [browsers] " +
-      "[coverage|no-coverage] [full|partial]");
+      "[coverage|no-coverage] [full|partial] [project-root]");
     process.exitCode = 2;
     return;
   }
@@ -913,15 +913,30 @@ async function main() {
   } finally {
     if (server.listening) await new Promise((resolve) => server.close(resolve));
   }
+  let artifactPath = null;
+  let artifactFailure = null;
   if (coverageEnabled && inventory) {
     const report = coverageHelper.buildCoverageReport(inventory, {
       partial_run: partialRun,
       records: coverageRecords,
+      project_root: projectRoot,
     });
-    const summary = coverageHelper.formatCoverageSummary(report, { inventory });
+    if (projectRoot) {
+      try {
+        artifactPath = coverageHelper.writeCoverageArtifact(report, { projectRoot }).relativePath;
+      } catch (error) {
+        artifactFailure = error;
+      }
+    }
+    const summary = coverageHelper.formatCoverageSummary(report, { inventory, reportPath: artifactPath });
     if (summary) console.log(summary);
   }
-  if (failed) process.exitCode = 1;
+  if (artifactFailure) {
+    console.error(artifactFailure.message);
+    process.exitCode = 2;
+  } else if (failed) {
+    process.exitCode = 1;
+  }
 }
 
 function assertDownload(actual, step, origin) {

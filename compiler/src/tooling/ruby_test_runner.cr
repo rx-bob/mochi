@@ -79,7 +79,7 @@ class RubyTestRunner
       browser_status = Process.run(
         command: "node",
         args: [runner_path, bundle_dir, plan_path, selected.join(","),
-               coverage ? "coverage" : "no-coverage", test_file ? "partial" : "full"],
+               coverage ? "coverage" : "no-coverage", test_file ? "partial" : "full", project_root],
         chdir: workspace,
         env: env,
         output: STDOUT,

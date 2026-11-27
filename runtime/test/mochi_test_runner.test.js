@@ -143,6 +143,91 @@ test("runner fails before launching browsers when coverage inventory is missing"
   }
 });
 
+function writeCoverageBundle(root) {
+  const bundle = path.join(root, "bundle");
+  const plan = path.join(root, "test-plan.json");
+  fs.mkdirSync(path.join(bundle, "components"), { recursive: true });
+  fs.writeFileSync(path.join(bundle, "components", "root.json"), JSON.stringify({
+    tag_name: "artifact-root",
+    class_name: "ArtifactRoot",
+    coverage: {
+      schema_version: 1,
+      units: [{
+        id: "component:ArtifactRoot#mount",
+        kind: "mount",
+        source: { file: "lib/ArtifactRoot.rb", line: 1, column: 1, end_line: 1, end_column: 2, length: 1 },
+      }],
+    },
+  }));
+  fs.writeFileSync(path.join(bundle, "mochi-manifest.json"), JSON.stringify({
+    schema_version: 3,
+    components: [{
+      tag_name: "artifact-root",
+      class_name: "ArtifactRoot",
+      descriptor: "components/root.json",
+      package: "component:artifact-root",
+    }],
+    packages: { "component:artifact-root": { kind: "component" } },
+  }));
+  fs.writeFileSync(plan, JSON.stringify({ tests: [] }));
+  return { bundle, plan };
+}
+
+test("runner writes the artifact by default and skips it when coverage is disabled", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mochi-runner-artifact-"));
+  const artifact = path.join(root, "coverage", "mochi-coverage.json");
+  try {
+    const { bundle, plan } = writeCoverageBundle(root);
+    const run = (coverage) => spawnSync(process.execPath, [
+      path.join(__dirname, "../../e2e/mochi_test_runner.cjs"),
+      bundle,
+      plan,
+      "",
+      coverage,
+      "full",
+      root,
+    ], { encoding: "utf8" });
+
+    const enabled = run("coverage");
+    assert.equal(enabled.status, 0, enabled.stderr);
+    assert.match(enabled.stdout, /coverage\/mochi-coverage\.json/);
+    assert.equal(JSON.parse(fs.readFileSync(artifact, "utf8")).schema_version, 1);
+
+    fs.rmSync(artifact);
+    const disabled = run("no-coverage");
+    assert.equal(disabled.status, 0, disabled.stderr);
+    assert.equal(fs.existsSync(artifact), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("runner reports an artifact write failure with exit 2 and keeps the summary", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mochi-runner-artifact-failure-"));
+  try {
+    const { bundle, plan } = writeCoverageBundle(root);
+    fs.mkdirSync(path.join(root, "coverage"));
+    fs.mkdirSync(path.join(root, "coverage", "mochi-coverage.json"));
+
+    const result = spawnSync(process.execPath, [
+      path.join(__dirname, "../../e2e/mochi_test_runner.cjs"),
+      bundle,
+      plan,
+      "",
+      "coverage",
+      "full",
+      root,
+    ], { encoding: "utf8" });
+
+    assert.equal(result.status, 2);
+    assert.match(result.stdout, /Coverage \(behavioral\)/);
+    assert.match(result.stderr, /coverage\/mochi-coverage\.json/);
+    assert.match(result.stderr, /Make the coverage directory writable/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 function coveragePage({ coverage = null, drainError = null, inspectResult = null } = {}) {
   const page = new EventEmitter();
   const initScripts = [];
