@@ -204,27 +204,27 @@ static void checkLayoutLimits(NSURL *resources) {
         };
 
         NSMutableArray *boxes = [NSMutableArray array];
-        for (NSInteger i = 0; i < 507; i++) [boxes addObject:probeNode(i, nil)];
-        [boxes addObject:probeNode(507, @"Exact element limit")];
+        for (NSInteger i = 0; i < 8187; i++) [boxes addObject:probeNode(i, nil)];
+        [boxes addObject:probeNode(8187, @"Exact element limit")];
         DesktopView *exact = mount(boxes);
-        check(label(exact, @"Exact element limit"), @"510 elements render including the app wrapper");
+        check(label(exact, @"Exact element limit"), @"8190 elements render including the app wrapper");
         [exact close];
-        [boxes addObject:probeNode(508, nil)];
-        expectComponentFailure(@"510 boxes and text leaves", ^{ mount(boxes); });
+        [boxes addObject:probeNode(8188, nil)];
+        expectComponentFailure(@"8190 boxes and text leaves", ^{ mount(boxes); });
         check(mochi_component_count() == 0, @"element overflow disposes the failed mount");
 
         NSMutableArray *text = [NSMutableArray array];
         NSString *kilobyte = [@"" stringByPaddingToLength:512 withString:@"é" startingAtIndex:0];
-        for (NSInteger i = 0; i < 64; i++) [text addObject:probeNode(i, kilobyte)];
+        for (NSInteger i = 0; i < 256; i++) [text addObject:probeNode(i, kilobyte)];
         exact = mount(text);
-        check(exact.accessibilityChildren.count == 64, @"65,536 bytes of text render after an element overflow");
+        check(exact.accessibilityChildren.count == 256, @"262,144 bytes of text render after an element overflow");
         [exact close];
-        text[63] = probeNode(63, [kilobyte stringByAppendingString:@"x"]);
-        expectComponentFailure(@"65536 bytes per frame", ^{ mount(text); });
+        text[255] = probeNode(255, [kilobyte stringByAppendingString:@"x"]);
+        expectComponentFailure(@"262144 bytes per frame", ^{ mount(text); });
         check(mochi_component_count() == 0, @"text overflow disposes the failed mount");
-        text[63] = probeNode(63, kilobyte);
+        text[255] = probeNode(255, kilobyte);
         exact = mount(text);
-        check(exact.accessibilityChildren.count == 64, @"a fresh mount renders after text overflow");
+        check(exact.accessibilityChildren.count == 256, @"a fresh mount renders after text overflow");
         [exact close];
     } @finally {
         [files removeItemAtURL:scratch error:nil];

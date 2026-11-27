@@ -18,4 +18,4 @@ xcrun clang -DMOCHI_NATIVE_STANDALONE -Os -fobjc-arc -fobjc-exceptions -Wno-depr
   -I"$root" -I"$root/../clay/vendor" -I"$gvm/src/gvm" -I"$gvm/src/gvm/include" \
   "$gvm/dist/goose_vm.c" "$gvm/src/gvm/mrb_abi_shim.c" "$gvm/src/gvm/mrbgem_loader.c" \
   "$gvm/src/gvm/mochi_gvm_bridge.c" "$root/../clay/layout.c" "$root/VM.m" "$root/Contracts.m" "$root/Storage.m" "$root/View.m" "$entry" \
-  -framework AppKit -framework CoreText -lsqlite3 -Wl,-dead_strip -o "$binary"
+  -framework AppKit -framework CoreText -framework CoreImage -lsqlite3 -Wl,-dead_strip -o "$binary"

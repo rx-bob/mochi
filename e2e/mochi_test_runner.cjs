@@ -548,6 +548,13 @@ async function runCase(browser, browserName, baseUrl, testCase, onCheckpoint, pu
               else target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, composed: true }));
               return { ok: true };
             }
+            if (step.operation === "double_click") {
+              for (const detail of [1, 2]) {
+                target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, composed: true, detail }));
+              }
+              target.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, composed: true, detail: 2 }));
+              return { ok: true };
+            }
             if (step.operation === "fill") {
               if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ||
                     target instanceof HTMLSelectElement)) {

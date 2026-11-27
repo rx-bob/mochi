@@ -1132,7 +1132,7 @@ describe "Portable build validation" do
   it "compiles the declared root and its ordered shared styles on both targets" do
     with_portable_spec_project do |project|
       # The HTML entry and a template comment name an unrelated screen.
-      write_portable_spec_screen(project, %q(<div class="screen"><!-- <web-screen> --><span>Stations</span></div>))
+      write_portable_spec_screen(project, %q(<div class="screen" title="Station overview"><!-- <web-screen> --><span>Stations</span></div>))
       dom = compile_portable_spec(project, RenderTarget::Dom)
       desktop = compile_portable_spec(project, RenderTarget::Desktop)
       manifest = JSON.parse(File.read(File.join(dom, "mochi-manifest.json")))
@@ -1141,7 +1141,10 @@ describe "Portable build validation" do
       manifest["resources"].as_h.size.should eq(2)
       scene = JSON.parse(File.read(File.join(desktop, "scene.json")))
       scene["root"].as_s.should eq("portable-screen")
-      scene["components"]["portable-screen"]["styles"].as_a.map { |rule| rule.as_h.keys }.should eq([["padding"], ["flex"], ["gap"]])
+      scene["components"]["portable-screen"]["nodes"][0]["attrs"]["title"].as_a.map(&.as_s).should eq(["Station overview"])
+      styles = scene["components"]["portable-screen"]["styles"].as_a
+      styles.map { |rule| rule.as_h.keys }.should eq([["padding"], ["hidden", "flex"], ["gap"]])
+      styles[1]["hidden"].as_bool.should be_false
       File.read(File.join(dom, "components/portable-screen.chi")).should eq(File.read(File.join(desktop, "components/portable-screen.chi")))
     end
   end
@@ -1151,10 +1154,11 @@ describe "Portable build validation" do
       declaration_path = File.join(project, PortableProject::FILE_NAME)
       declaration = JSON.parse(File.read(declaration_path)).as_h
       declaration["window"] = JSON.parse(%q({"inset":24,"max_width":520}))
+      declaration["desktop_sans_serif"] = JSON::Any.new("Inter")
       File.write(declaration_path, declaration.to_json)
       write_portable_spec_screen(project, %q(<div class="second screen second"><button class="screen second">Open</button></div>))
       stylesheet = File.join(project, "lib/styles/base.css")
-      File.write(stylesheet, ".screen { padding: 0008px; } .second { padding: 12px; width: 20px; }")
+      File.write(stylesheet, ".screen { padding: 0008px; } .second { padding: 12px; width: 20.375px; }")
       root = File.join(project, "lib/PortableScreen.rb")
       File.write(root, File.read(root).sub("gap: 4px;", "gap: 4px; padding: 4px /* local */; width: auto;"))
 
@@ -1167,23 +1171,49 @@ describe "Portable build validation" do
         File.read(File.join(dom, file))
       end
       imported[0].should contain(".screen{padding:8px;}")
-      imported[0].should contain(".second{padding:12px;width:20px;min-width:20px;}")
+      imported[0].should contain(".second{padding:12px;width:20.375px;min-width:20.375px;}")
       imported[1].should contain(".screen{display:flex;")
       descriptor["css"].as_s.should contain(".screen{gap:4px;padding:4px;width:auto;min-width:0;}")
       descriptor["css"].as_s.should contain("margin:24px;width:max(0px,calc(100% - 48px));max-width:520px")
 
       scene = JSON.parse(File.read(File.join(native, "scene.json")))
       scene["window"].should eq(declaration["window"])
+      scene["desktop_sans_serif"].as_s.should eq("Inter")
       scene = scene["components"]["portable-screen"]
       scene["style_lookup"]["screen"].as_a.map(&.as_i).should eq([0, 2, 3])
       scene["nodes"][0]["styles"].should eq(scene["nodes"][0]["nodes"][0]["styles"])
       scene["nodes"][0]["styles"].as_a.map(&.as_i).should eq([0, 1, 2, 3])
+      scene["styles"][1]["width"].as_f.should eq(20.375)
       scene["styles"][3]["padding"].as_i.should eq(4)
       scene["styles"][3]["width"].as_i.should eq(-1)
 
       declaration["window"] = JSON.parse(%q({"inset":-1}))
       File.write(declaration_path, declaration.to_json)
       portable_diagnostic(project, "mochi-portable.json: window inset must be 0–9999")
+    end
+  end
+
+  it "preserves relative widths and letter spacing with responsive overrides" do
+    with_portable_spec_project do |project|
+      root = File.join(project, "lib/PortableScreen.rb")
+      File.write(root, File.read(root).sub(
+        ".screen { gap: 4px; }",
+        ".screen { width: 45.5%; letter-spacing: -.05em; padding: 1px 2px 3px; } @container (max-width: 500px) { .screen { width: 200px; letter-spacing: normal; padding: 4px 5px; } }",
+      ))
+
+      dom = compile_portable_spec(project, RenderTarget::Dom)
+      descriptor = JSON.parse(File.read(File.join(dom, "components/portable-screen.json")))
+      descriptor["css"].as_s.should contain(".screen{width:45.5%;min-width:45.5%;letter-spacing:-.05em;padding:1px 2px 3px;}")
+
+      desktop = compile_portable_spec(project, RenderTarget::Desktop)
+      scene = JSON.parse(File.read(File.join(desktop, "scene.json")))
+      styles = scene["components"]["portable-screen"]["styles"].as_a
+      widths = styles.select { |rule| rule.as_h.has_key?("width") }
+      widths[0]["width"].as_s.should eq("45.5%")
+      widths[1]["max_width"].as_i.should eq(500)
+      widths[1]["width"].as_i.should eq(200)
+    widths.map { |rule| rule["spacing"].as_s }.should eq(["-.05em", "normal"])
+    widths.map { |rule| rule["padding"].as_a.map(&.as_i) }.should eq([[1, 2, 3, 2], [4, 5, 4, 5]])
     end
   end
 

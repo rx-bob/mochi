@@ -27,6 +27,10 @@ identifier and `display_name` the name users should see. Mount the declared
 tag in `index.html`. Mochi loads each component's font stylesheet on mount
 and the browser downloads the faces needed by its text.
 
+Set `desktop_sans_serif` to an installed font family to use it for desktop
+`sans-serif` text. The desktop uses the system sans-serif font when the
+family is unavailable. The declaration does not bundle the font.
+
 ## Static web deployment
 
 Keep the loader URL relative in the entry page and mount the root component
@@ -68,7 +72,9 @@ uses a white window background on both hosts. `inset` defaults to zero and
 applies to all edges. `max_width` is optional and caps the root's border-box
 width. The root stays left-aligned at its inset when the window is wider than
 the cap. Both values are whole logical pixels. Without `window`, the web entry
-owns its outer layout.
+owns its outer layout. For the native desktop content size, set
+`initial_width` (220–9999) and `initial_height` (180–9999) in logical
+pixels. Each dimension defaults to 560.
 
 Mochi reads shared CSS depth-first in import order. Local rules follow them.
 Only single-class selectors are supported. Rules at equal specificity apply
@@ -79,14 +85,226 @@ them mounts. Styles stay scoped to that component.
 Containers stack vertically by default. `display: flex` defaults to a row.
 Use `flex-direction` to set either axis explicitly. Automatic width uses the
 available space in a column and fits the content in a row. A fixed `width` or
-`height` includes padding. Uniform `padding` and `gap` use whole logical
-pixels. Text inherits its color, family, size, weight and line height, including
+`height` includes padding. `padding` accepts one to four CSS shorthand values
+in whole logical pixels. `gap` uses whole logical pixels. Use `max-width` to cap a box's automatic width. Text inherits its color, family, size, weight and line height, including
 inside buttons. Buttons start with zero border and padding and left-aligned text.
 
 Use `@container (max-width: 315px)` around single-class rules that change
 `flex-direction`. The threshold is inclusive and measures the root's
 logical width after the window inset and width cap. Both hosts reevaluate the
 rule when the root resizes.
+
+Use `align-items: center` to center children on the cross axis.
+For positioned surfaces, give the parent `position: relative` and its direct
+child `position: absolute`. Set the child offsets using numeric
+`data-clay-x` and `data-clay-y` attributes in logical pixels. Positioning
+does not contribute to the parent's measured height. The browser build
+uses typed CSS `attr()` for the offsets. Use a whole-pixel `border-radius` to
+round a box background.
+
+Use `data-clay-symbol` on a sized box to draw a macOS system symbol in
+the box's text color. Use `data-clay-symbol-size` to cap the centered
+symbol's width and height. Give the associated control an accessible name.
+Set `data-clay-outline` to an eight-digit RGBA hex color to draw a
+one-pixel outline following the box's corner radius.
+Set `data-clay-outline-dashed="true"` for a dashed 1.5-point outline.
+Set `data-clay-border-left` to an eight-digit RGBA hex color to paint a
+three-point left border clipped to the box's rounded corners.
+`data-clay-focus-fill` replaces a button's focus outline with a rounded
+background fill. Use a color that visibly distinguishes the focused button.
+`data-clay-hover-fill` paints a rounded button background while the
+pointer is over the enabled control.
+If the button has an outline, add `data-clay-hover-outline` to change
+its color during the same hover state.
+Set `data-clay-hatch` to an eight-digit RGBA hex color to draw diagonal
+lines inside the box's rounded bounds.
+Use `data-clay-truncate="start"` or `"end"` on a fixed-width desktop label
+to render a single line with an ellipsis. The accessible label keeps the
+full text. Set `data-clay-wrap-hyphens="true"` to allow a line break after an
+ASCII hyphen in desktop labels.
+A desktop button with `data-clay-hit-only="true"` keeps its title and
+keyboard and pointer interactions while its text is painted by nearby
+layout boxes.
+Use `data-clay-keyboard-only="true"` when a layered button should leave
+pointer events to the underlying canvas. It remains focusable and
+accessible. On a focused button, `data-clay-enter` handles unmodified
+Return and keypad Enter and receives the button's dataset. Space still
+activates the click handler.
+
+On desktop, `title` registers an AppKit tooltip over the rendered element.
+A tooltip in a scrolling region follows its document.
+
+On desktop, `data-clay-meter` fills a box by a percentage from 0 to 100,
+using the box's text color over its background. Pair the visual meter
+with a text label that conveys its value.
+Use `data-clay-stack` for up to eight comma-separated
+`percentage:hex-color` segments that sum to at most 100. Segments start
+from the left, or from the bottom when `data-clay-stack-axis="vertical"`.
+
+On desktop, bind `data-clay-ink` and `data-clay-fill` to decimal RGB values
+from 0 through 16777215. Ink sets the inherited foreground, and fill sets
+the box background. Empty or invalid values leave the CSS color in use.
+
+On desktop, a focusable button with `data-clay-keydown` sends keyboard
+input to the named component handler. The handler receives a named key
+and modifier mask, printable text, or pasted text. Command shortcuts stay
+with AppKit, and Shift–Escape moves focus to the next control.
+
+On desktop, `data-clay-shortcut-alt-up` calls the named component method
+for Option–Up outside text editors and dialogs.
+`data-clay-shortcut-delete` handles both Backspace and forward Delete in
+that same scope.
+`data-clay-shortcut-escape` handles unmodified Escape outside text editors
+and dialogs. An open dialog keeps its Escape dismissal.
+Set `data-clay-arrow-keydown` on a button to dispatch unmodified arrow keys
+with a direction of -1 for Left or Up, or 1 for Right or Down. A button
+with `data-clay-role="radio"` exposes its `aria-checked` state to desktop accessibility. Assign a common
+`data-clay-radio-group` to the options to put only the checked radio in
+the Tab order. When none is checked, the first enabled radio is the stop.
+
+Give a search field and its result buttons the same
+`data-clay-arrow-group` value to move focus through results with Up and
+Down. Up from the first result returns to the search field, and Down from
+the last result stays there.
+
+`data-clay-shortcut-question` handles the question-mark character in that
+scope, including keyboard layouts that produce it with Shift.
+
+On desktop, `data-clay-modal-max-height` caps the modal's visible height in
+logical points. Taller content remains reachable through its native scroll
+view. When a modal has one in-flow div marked `data-clay-modal-body="true"`,
+only that div scrolls. Place fixed headings and controls before it, and use
+the modal height cap to set the combined visible height.
+Use `data-clay-modal-inset` to set the minimum horizontal margin on either
+side in logical points. The default is 18. A modal with an opaque fill can
+use `data-clay-modal-shadow` with horizontal offset, downward offset, blur
+radius, and an RGBA hex color. For example, `0 22 100 #0000002b`.
+
+On desktop, `data-clay-blink="true"` alternates a box's paint between
+visible and hidden every 500 ms. Layout and keyboard focus stay in place.
+
+Use `flex-grow: 1` on an auto-width item in a row to share remaining width.
+On desktop, `data-clay-horizontal-scroll="true"` creates one horizontal
+scroll view for a bounded-width row, including a row with `flex-grow: 1`.
+Set `data-clay-horizontal-reveal` to a descendant's
+`data-clay-horizontal-reveal-id` to reveal it when that selection changes
+or the viewport resizes. Manual scrolling stays in place between changes.
+It can coexist with a separate vertical scroll view. An unscaled
+box can opt into `data-clay-foreground="true"` to paint above both scroll
+views. Its controls accept input and empty space passes input through
+unless the box sets `data-clay-foreground-block="true`.
+A vertical scroll container can set `data-clay-scroll-background="true"`
+to paint its background color in the native scroll view. Use it when the
+viewport floats over other Clay content.
+Several non-nested vertical scroll containers can coexist. A child in a
+fixed-height column can use `data-clay-grow-height="true"` to take the
+remaining height, including when the child is a vertical scroll view.
+Use `data-clay-width` or `data-clay-height` for a bound size in logical points. An optional
+`data-clay-height-reserve` caps it at the window height minus the header
+and the supplied reserve, leaving space for neighboring content.
+Set `data-clay-width-reserve` on a fixed-width box to cap its width at the
+window width minus the supplied reserve.
+A scroll view with a maximum height can use
+`data-clay-scroll-fit-height="true"` to reserve its measured content
+height up to that cap before siblings grow. This also applies the height
+reserve when supplied. `data-clay-padding-left` overrides a box's left
+padding in logical points, leaving the other edges at their CSS values.
+`data-clay-line-overflow="ellipsis"` limits each wrapped line to the
+inner width, including single words that are wider than the line.
+The `left-center` anchor aligns the vertical centers of a floating box
+and its parent.
+A vertical scroll container can use one in-flow div marked
+`data-clay-scroll-spacer="true"` to absorb unused height. It collapses
+when the content overflows.
+Use `data-clay-anchor="top-right"` or `"top-center"` to align the corresponding point of an
+absolute box to its parent. Use `data-clay-image-size` to center a square
+image inside a larger box without changing its hit area.
+`data-clay-focus-fallback` accepts space-separated refs and is used when
+a requested ref in the same component is absent from the rendered layout. Use
+`data-clay-layout-width="true"` when a box should use the configured
+window content width, even when its siblings overflow.
+Give an in-flow header with an explicit responsive height
+`data-clay-viewport-header="true"`. Boxes that follow it can use
+`data-clay-viewport-content-height` to fill the window below the header
+minus the specified additional inset in logical points.
+
+The `width` and `height` properties accept fractional pixels. Width also accepts
+percentages from 0% to 100% for in-flow children. Clay uses the parent’s
+available width after padding and horizontal gaps.
+Painted text supports inherited `letter-spacing` in pixels and em units.
+Use `normal` to reset inherited spacing.
+On desktop,
+set `data-clay-text-align="center"` to center text lines within their box.
+Use `data-clay-focus-outline` on an AppKit button to set its focused outline
+color. An optional `data-clay-focus-halo` adds a second stroke behind it.
+Both values are eight-digit RGBA colors. The outline follows the button
+border radius.
+On desktop, set `data-clay-grid` to six hex digits to paint a 20-point
+dot grid within a box.
+
+The desktop painter draws one cubic curve when a box has a
+`data-clay-curve` attribute with eight whitespace-separated numbers. Supply
+the start, first control point, second control point and end as x/y pairs
+relative to the box origin. The stroke uses the box text color.
+
+The desktop host scales a static drawing subtree with `data-clay-scale`.
+Set a factor between 0.1 and 4 on a box. Its bounds stay fixed and clip the
+scaled descendants. Button frames follow the scaled drawing and clip to the
+scale root. Editors, scroll regions, and nested scale roots are outside this
+drawing profile.
+
+Set `data-clay-fit` to the reserved top space in logical points to center
+marked descendants (`data-clay-fit-item="true"`). The supplied scale becomes
+the maximum. `data-clay-fit-inset` sets the remaining margin (default 20).
+A second scale root with `data-clay-overview` matching a
+`data-clay-camera` value outlines which world coordinates that camera shows.
+With `data-clay-fit`, its fitted area includes both the marked descendants and
+the camera viewport after panning. The same margin applies to both.
+On a pannable scale root, `data-clay-wheel-zoom="method"` routes vertical wheel
+and trackpad input to a Ruby method with a proposed `percent` in its payload.
+When the method changes the scale, the world point under the pointer stays
+fixed. AppKit retains ordinary scrolling outside the camera and in dialogs.
+Set `data-clay-overview-fixed="true"` to fit only graph items and clip the
+viewport indicator as the camera moves, keeping the map scale stable.
+Use `data-clay-curve-opacity` for a curve stroke alpha between 0 and 1.
+Set `data-clay-curve-dashed="true"` for a dashed stroke. Within a camera,
+`data-clay-curve-pointer="true"` draws the curve to the mouse position while
+it is inside the camera, keeping the second control point relative to the
+endpoint. The authored coordinates remain the fallback.
+
+On desktop, `data-clay-anchor="bottom-right"` or `"bottom-left"` changes an
+absolute box's attachment corner. `data-clay-viewport-height` sets a box height to the
+content view height minus the supplied nonnegative inset.
+
+A scale root can opt into native drag panning with `data-clay-pan`.
+Use `background` to leave boxes marked `data-clay-pan-block="true"`
+out of drag initiation, or `hand` to allow dragging from anywhere on the
+layer. Native controls handle clicks above the layer. Set
+`data-clay-space-pan="true"` to allow a Space-held drag to pan temporarily
+without changing the active tool. Space taps still activate focused controls.
+Text input and dialogs retain their usual key handling. Change
+`data-clay-pan-reset` to clear the stored offset.
+
+A desktop button can start a drag with `data-clay-drop` naming a Ruby method
+and `data-clay-drop-target` matching the pannable layer's
+`data-clay-camera`. The method receives x and y in the layer's world
+coordinates. Releasing outside the layer cancels the drag. Clicking or
+activating the button by keyboard calls its usual click handler.
+
+A static box marked `data-clay-pan-block="true"` can handle a move in
+background pan mode. Set `data-clay-move` to the handler name and
+`data-clay-move-id` to the item identifier. After an in-viewport release,
+the handler receives the identifier and world-space dx/dy.
+Set `data-clay-select` to receive the identifier after a stationary click on
+the same box, even when `data-clay-move` is empty. A pannable background can
+call `data-clay-background-click` after a stationary click outside its cards.
+A Space-held drag skips these click handlers.
+
+An unscaled absolute box can use `data-clay-follow` to follow a drawn box
+identified by `data-clay-follow-id` inside a scale root. Desktop places it
+below the target, clamps it to the scale root, and retains its original
+control size while the camera pans or zooms.
+
 
 The portable profile supports one vertical scroll region. Give a column
 `div` an explicit `height` or `max-height` and `overflow-y: auto`. Rows retain
@@ -95,8 +313,24 @@ reveals the focused row. Updates preserve the scroll offset and clamp it when
 content shrinks. The scroll region clips paint and pointer hits at its viewport.
 Use `tabindex="0"` on row buttons to put them in the browser's keyboard order.
 
-The native Clay frame accepts up to 510 explicit boxes and nonempty text
-leaves, including Mochi's app wrapper, and up to 65,536 UTF-8 text bytes.
+On desktop, add `data-clay-fill-viewport="true"` to the scroll region to
+give it the remaining window height after the rest of the scene is laid
+out, including any controls below it.
+
+On desktop, put `data-clay-modal="true"` on a positioned `div` to center it
+in the window above a dim backdrop. Bind it to `"false"` to use normal
+positioning for the same box. Width is clamped to the window and
+may be capped with `max-width`. The panel scrolls when its contents exceed
+the available height, and keyboard focus reveals the focused control.
+Focus stays inside the modal and returns
+to the prior control when the modal closes. Set `data-clay-dismiss` to a
+zero-argument method to handle Escape or a click outside the panel. One
+modal is supported outside scaled or scrolling content.
+Set `data-clay-backdrop` to an eight-digit RGBA hex color to tint and blur
+a snapshot of the underlying view when the modal opens.
+
+The native Clay frame accepts up to 2046 explicit boxes and nonempty text
+leaves, including Mochi's app wrapper, and up to 131,072 UTF-8 text bytes.
 An over-limit frame names the component and limit. A fresh mount can render
 after a capacity failure.
 
@@ -229,6 +463,63 @@ mochi test --target=desktop -i e2e/fixtures/clay_inspector --test-file=editor_te
 task desktop:parity
 ```
 
+For multiline editing in the desktop host, set `data-clay-multiline="true"`
+on a bound text input and give it enough height for multiple lines. Return
+inserts a newline and Tab moves to the next control.
+Set `data-clay-field-border` to an eight-digit RGBA hex color for a one-pixel
+border and inset text on a bound desktop text input.
+Set `data-clay-field-placeholder-color` to an eight-digit RGBA hex color
+to style the placeholder while retaining the field's font.
+Use `data-clay-field-focus-outline` for a two-point external focus outline
+on a text input. It uses an eight-digit RGBA hex color.
+For a dark desktop text input, set `data-clay-field-selection` to an
+eight-digit RGBA hex color for the active selection background. The editor
+uses the field's text color for selected text and the caret, and macOS
+supplies the inactive highlight in Dark Aqua.
+
+## Native loopback requests
+
+The desktop host supports `Mochi.fetch(path, callback)` and
+`Mochi.cancel_fetch(id)` for mounted components. Set
+`MOCHI_DESKTOP_API_ORIGIN` to an HTTP loopback origin and pass a path that
+starts with a slash. The host supports GET and POST with optional UTF-8 JSON
+bodies up to 32768 bytes. The host rejects redirects. Responses
+larger than 5000 bytes return an error. Closing a mount cancels its requests.
+Callbacks run on the AppKit thread and receive the status, success flag, body,
+parsed JSON, error, and Unix-second `received_at` in the fetch response hash.
+
+For a GET that returns a file, pass a basename in the `save_as` option.
+On a successful response, the desktop host opens the AppKit Save dialog
+with up to 16 MiB of response bytes. The callback reports whether the
+request reached the dialog. The response body stays in the native host.
+
+Set the request option `session` to `true` to use a loopback session. The
+desktop host reads the named HTML meta tag from the origin root, using
+`MOCHI_DESKTOP_SESSION_META`, and sends its token in
+`MOCHI_DESKTOP_SESSION_HEADER`. The bootstrap response stays in the native
+host. A GET that receives 403 refreshes the token and retries once.
+
+Set `data-clay-refresh` to a no-argument Ruby method and
+`data-clay-refresh-ms` to an interval from 1000 to 3600000 milliseconds.
+The desktop host schedules it on the AppKit run loop while the box is
+mounted. Up to eight refresh timers can run in a view.
+
+To start a server bundled alongside the desktop executable, add a
+`MochiDesktopBackend` dictionary to the package's `Info.plist`. Supply an
+`executable` basename, optional `arguments`, and a `readiness_prefix`.
+The server reports its loopback port as a line on stdout beginning with
+that prefix. It should treat stdin EOF as a shutdown request. Optional
+`session_meta` and `session_header` specify loopback session discovery
+for that server. Set this metadata before signing the bundle.
+
+
+The portable `Time.now` clock uses host wall time on both renderers.
+
+On desktop, `Mochi.download(filename, content_type, content)` opens an
+AppKit Save dialog. Supply a basename and a String or an array of up to
+1024 Strings. The native host copies up to 1 MiB before returning and
+writes atomically after the user chooses a destination.
+
 ## App storage
 
 The portable profile supports `Mochi.storage_get`, `storage_set`,
@@ -317,8 +608,8 @@ pass there.
 
 The bundled regular and bold faces cover printable ASCII and precomposed
 é. The bold symbol face covers Ω. Other glyphs use the host fallback.
-The Clay frame allows 510 boxes and nonempty text leaves, including the
-app wrapper, and 65,536 UTF-8 text bytes. See the
+The Clay frame allows 2046 boxes and nonempty text leaves, including the
+app wrapper, and 131,072 UTF-8 text bytes. See the
 [fixed VM capacities](../docs/fixed-capacities.md) and [app storage](#app-storage)
 for runtime and write limits. The [parity report](../e2e/fixtures/clay_inspector/PARITY.md)
 records the widths and scales checked. Measured box edges and line metrics

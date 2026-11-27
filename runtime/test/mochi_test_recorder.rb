@@ -17,6 +17,10 @@ module Mochi
         record("click", { "selector" => selector.to_s })
       end
 
+      def double_click(selector)
+        record("double_click", { "selector" => test_selector(selector) })
+      end
+
       def download(selector)
         record("download", { "selector" => test_selector(selector) })
       end
@@ -67,6 +71,14 @@ module Mochi
 
       def drag(source, target)
         record("drag", { "source" => test_selector(source), "target" => test_selector(target) })
+      end
+
+      def space_drag(source, target)
+        record("space_drag", { "source" => test_selector(source), "target" => test_selector(target) })
+      end
+
+      def wheel(selector, delta_y:, handled: true)
+        record("wheel", { "selector" => test_selector(selector), "delta_y" => Float(delta_y), "handled" => handled })
       end
 
       def pointer_press(selector)

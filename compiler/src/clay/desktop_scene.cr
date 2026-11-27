@@ -26,9 +26,11 @@ class DesktopScene
         j.field "app_id", project.app_id
         j.field "storage", true if uses_storage
         j.field "packages", packages
+        j.field "image_assets", project.images unless project.images.empty?
         j.field "font_assets", faces
         j.field "font_licenses", licenses.to_a.sort
         j.field "window", project.window if project.window
+        j.field "desktop_sans_serif", project.desktop_sans_serif if project.desktop_sans_serif
         j.field "components" do
           j.object do
             components.each do |component|
@@ -63,13 +65,33 @@ class DesktopScene
                 when "color"            then j.field "ink", value[1..].to_i(16)
                 when "background-color" then j.field "fill", value[1..].to_i(16)
                 when "width", "height"
-                  j.field key, value == "auto" ? -1 : value.to_i(strict: false)
-                when "gap", "padding", "max-height" then j.field key, value.to_i(strict: false)
+                  if value.ends_with?('%')
+                    j.field key, value
+                  elsif value.includes?('.')
+                    j.field key, value[0...-2].to_f
+                  else
+                    j.field key, value == "auto" ? -1 : value.to_i(strict: false)
+                  end
+                when "padding"
+                  sides = value.split.map(&.to_i(strict: false))
+                  if sides.size == 1
+                    j.field key, sides[0]
+                  else
+                    top, right = sides[0], sides[1]
+                    j.field key, [top, right, sides[2]? || top, sides[3]? || right]
+                  end
+                when "gap", "max-width", "max-height", "border-radius", "left", "top" then j.field key, value.to_i(strict: false)
                 when "font-size"                    then j.field "size", value.to_i(strict: false)
                 when "line-height"                  then j.field "leading", value.to_i(strict: false)
+                when "letter-spacing"               then j.field "spacing", value
                 when "font-weight"                  then j.field "weight", value.to_i
                 when "font-family"                  then j.field "face", value
-                when "display"                      then j.field "flex", true
+                when "display"
+                  j.field "hidden", value == "none"
+                  j.field "flex", value == "flex"
+                when "flex-grow"                    then j.field "grow", true
+                when "position"                     then j.field "absolute", value == "absolute"
+                when "align-items"                   then j.field "center_children", true
                 when "flex-direction"               then j.field "vertical", value == "column"
                 when "overflow-y"                   then j.field "scroll", true
                 end

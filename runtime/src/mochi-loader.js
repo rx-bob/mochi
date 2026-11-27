@@ -2224,6 +2224,8 @@
       var stripped = new Uint8Array(await response.arrayBuffer());
       var bytes = new Uint8Array(RITE_HEADER.length + stripped.length);
       bytes.set(RITE_HEADER, 0);
+      bytes[8] = bytes.length >>> 24;
+      bytes[9] = bytes.length >>> 16;
       bytes.set(stripped, RITE_HEADER.length);
 
       var loadTask = state.loadChain.then(function () {

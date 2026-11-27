@@ -14,6 +14,17 @@ class CapacityArtifactBuilder
   def initialize(@gvm_root : String, @config : CapacityConfig)
   end
 
+  def build_native(work : String) : String
+    FileUtils.mkdir_p(work)
+    FileUtils.cp_r(File.join(@gvm_root, "src"), work)
+    FileUtils.cp_r(File.join(@gvm_root, "scripts"), work)
+    write_profile(work)
+    status = Process.run("goose", ["run", "scripts/build_wasm.goose"], chdir: work,
+      env: {"MOCHI_GVM_NATIVE_ONLY" => "1"}, output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+    raise "Mochi native capacity build failed" unless status.success? && File.file?(File.join(work, "dist", "goose_vm.c"))
+    work
+  end
+
   def build : Artifacts
     source_id = source_fingerprint
     cache_root = File.join(Path.home, ".cache", "mochi", "gvm-capacities")

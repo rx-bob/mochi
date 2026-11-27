@@ -10,18 +10,23 @@
 
 void mochi_clay_init(void);
 void mochi_clay_begin(float width);
-void mochi_clay_open_box(int node, int column, int stretch, float width, float height, float max_height, int scroll,
-                        int left, int right, int top, int bottom, int gap);
+void mochi_clay_open_box(int node, int column, int stretch, float width, float width_fraction, float max_width, float height, float max_height, int grow_height, int scroll,
+                        int left, int right, int top, int bottom, int gap, int center, int absolute, int bottom_anchor,
+                        float x, float y);
 void mochi_clay_close_box(void);
 char *mochi_clay_string_buffer(void);
 int mochi_clay_string_capacity(void);
-void mochi_clay_text_leaf(int offset, int length, int font, int line_height);
+void mochi_clay_text_leaf(int offset, int length, int font, int line_height, int wrap_hyphens);
 float mochi_clay_end(void);
+void mochi_clay_bounds(int node, float bounds[4]);
+float mochi_clay_content_width(int node);
 float mochi_clay_content_height(int node);
 void mochi_clay_paint(void);
 
 BOOL DesktopPrintToolchainInfo(int argc, const char **argv);
 void DesktopInstallEditMenu(NSMenu *mainMenu);
+void DesktopConfigureAPI(NSString *origin, NSString *sessionMeta, NSString *sessionHeader);
+void DesktopObserveDownloads(void (^observer)(NSString *, NSData *));
 void DesktopFailure(NSString *reason) __attribute__((noreturn));
 NSDictionary<NSNumber *, NSString *> *DesktopApplyPatches(
     NSDictionary *scene, NSString *method, NSDictionary<NSNumber *, NSString *> *current,
@@ -31,6 +36,9 @@ NSDictionary *DesktopProps(NSDictionary *scene, NSDictionary *previous, NSDictio
 void DesktopValidateChildEvent(NSDictionary *scene, NSString *method, NSString *name, NSDictionary *payload);
 
 @class DesktopVM, DesktopView;
+
+@interface DesktopWindow : NSWindow
+@end
 
 @interface DesktopStorage : NSObject
 - (instancetype)initWithIdentity:(NSString *)identity directory:(NSURL *)directory;

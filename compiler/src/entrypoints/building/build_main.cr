@@ -187,10 +187,13 @@ class BuildMain
       end
 
       paths = InstallationPaths.new
+      if render_target.desktop? && capacity_config_path.nil?
+        project_capacity = File.join(input_dir, "capacity.json")
+        capacity_config_path = File.expand_path(project_capacity) if File.file?(project_capacity)
+      end
       capacity_config = capacity_config_path.try { |path| CapacityConfig.read(path) }
       if render_target.desktop?
         raise "The desktop host currently builds on macOS" unless {{ flag?(:darwin) }}
-        raise "The desktop target uses the default capacity profile" if capacity_config_path
       elsif capacity_config.nil? || capacity_config.fingerprint == CapacityConfig.default.fingerprint
         paths.validate_build_resources!
       end
@@ -254,7 +257,14 @@ class BuildMain
         puts "6. Packaging native application"
         tools = desktop_tools.not_nil!
         project = portable_project.not_nil!
-        args = [tools.packager, tools.gvm || "", tools.host || "", tools.clay_license, tools.archive_root || "",
+        gvm = tools.gvm
+        host = tools.host
+        if capacity_config && capacity_config.fingerprint != CapacityConfig.default.fingerprint
+          root = paths.gvm_root || raise "Mochi setup: GVM source not found for custom desktop capacity"
+          gvm = CapacityArtifactBuilder.new(root, capacity_config).build_native(File.join(builder_man.workspace_dir, "native-gvm"))
+          host = nil
+        end
+        args = [tools.packager, gvm || "", host || "", tools.clay_license, tools.archive_root || "",
                 paths.woff2_decoder || "woff2_decompress", File.expand_path(input_dir), bundle_dir,
                 File.expand_path(output_dir), project.app_id, project.display_name, project.bundle_name] + tools.notices
         raise "Desktop packaging failed" unless Process.run("ruby", args, output: STDOUT, error: STDERR).success?

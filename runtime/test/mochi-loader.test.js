@@ -659,6 +659,23 @@ test("boot defines a custom element with a static shadow template and scoped sty
   assert.ok(log.interned.includes("mounted"));
 });
 
+test("restores the RITE size prefix for packages larger than 64 KiB", async () => {
+  const packageSize = 0x10020;
+  const body = new Uint8Array(packageSize - 10);
+  new DataView(body.buffer).setUint16(0, packageSize & 0xffff);
+  const { log, module } = await setup([COMPONENT], {
+    classFetch: async () => ({ ok: true, arrayBuffer: async () => body.buffer }),
+  });
+  module.HEAPU8 = new Uint8Array(2 * packageSize);
+  const element = document.createElement("my-counter");
+  document.body.appendChild(element);
+  await element._mochiReady;
+
+  const loaded = log.loads[0];
+  assert.equal(loaded.length, packageSize);
+  assert.equal(new DataView(loaded.buffer).getUint32(8), packageSize);
+});
+
 test("boot registers component identities without fetching templates or bytecode", async () => {
   const { loader, log } = await setup([COMPONENT, LOGS_COMPONENT]);
 

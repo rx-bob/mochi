@@ -24,7 +24,7 @@ class ClayProfile
   # when both hosts implement them.
   STORAGE_OPERATIONS = Set{"storage_get", "get_storage", "storage_set", "set_storage",
                            "storage_remove", "remove_storage", "storage_subscribe"}
-  SHARED_MOCHI_OPERATIONS = Set{"json_parse", "json_generate", "time_at", "focus"} | STORAGE_OPERATIONS
+  SHARED_MOCHI_OPERATIONS = Set{"json_parse", "json_generate", "time_at", "time_now", "focus", "fetch", "cancel_fetch", "download"} | STORAGE_OPERATIONS
 
   def initialize(
     @source : String,
@@ -95,7 +95,8 @@ class ClayProfile
           reject(source.path, line_at(css, at, source.line), "invalid style declaration")
         end
         value = raw.gsub(/\/\*.*?\*\//m, " ").strip
-        unless supported_style?(name, value) && (!max_width || name == "flex-direction")
+        responsive = name.in?("flex-direction", "width", "height", "padding", "gap", "display", "position", "left", "top", "font-size", "line-height", "letter-spacing")
+        unless supported_style?(name, value) && (!max_width || responsive)
           reject(source.path, line_at(css, at, source.line), "unsupported CSS '#{name}: #{value}'")
         end
         if name.in?("font-family", "font-weight")
@@ -110,7 +111,11 @@ class ClayProfile
 
   private def normalize_style(name : String, value : String) : String
     case name
-    when "width", "height", "max-height", "gap", "padding", "font-size", "line-height"
+    when "width", "height"
+      value == "auto" || value.ends_with?('%') || value.includes?('.') ? value : "#{value.to_i(strict: false)}px"
+    when "padding"
+      value.split.map { |side| "#{side.to_i(strict: false)}px" }.join(" ")
+    when "max-width", "max-height", "border-radius", "gap", "font-size", "line-height", "left", "top"
       value == "auto" ? value : "#{value.to_i(strict: false)}px"
     when "color", "background-color"
       value.downcase
@@ -123,20 +128,33 @@ class ClayProfile
 
   private def supported_style?(name : String, value : String) : Bool
     case name
-    when "display"                   then value == "flex"
+    when "display"                   then value.in?("flex", "none")
+    when "flex-grow"                 then value == "1"
     when "flex-direction"            then value.in?("column", "row")
+    when "position"                  then value.in?("relative", "absolute")
+    when "align-items"             then value == "center"
     when "overflow-y"                then value == "auto"
     when "color", "background-color" then value.matches?(/\A#[0-9a-fA-F]{6}\z/)
-    when "width", "height"
-      value == "auto" || value.matches?(/\A(?:[0-9]{1,4}px|0)\z/)
-    when "max-height"
+    when "width"
+      value.matches?(/\A[0-9]{1,3}(?:\.[0-9]{1,6})?%\z/) && value[0...-1].to_f <= 100 ||
+        supported_style?("height", value)
+    when "height"
+      value == "auto" || value.matches?(/\A(?:[0-9]{1,4}(?:\.[0-9]{1,6})?px|0)\z/)
+    when "max-width", "max-height"
       value.matches?(/\A[0-9]{1,4}px\z/) && value.to_i(strict: false) > 0
-    when "gap", "padding", "font-size", "line-height"
+    when "left", "top"
+      value.matches?(/\A(?:-?[0-9]{1,4}px|0)\z/)
+    when "padding"
+      sides = value.split
+      (1..4).includes?(sides.size) && sides.all?(&.matches?(/\A(?:[0-9]{1,4}px|0)\z/))
+    when "border-radius", "gap", "font-size", "line-height"
       value.matches?(/\A(?:[0-9]{1,4}px|0)\z/)
     when "font-family"
       families = value.split(',').map(&.strip)
       families.all? { |family| family.matches?(/\A[a-zA-Z][\w-]*\z/) } &&
         families[0...-1].none? { |family| family.in?("sans-serif", "monospace") }
+    when "letter-spacing"
+      value == "normal" || value == "0" || value.matches?(/\A-?(?:[0-9]{1,2}(?:\.[0-9]{1,4})?|\.[0-9]{1,4})(?:px|em)\z/)
     when "font-weight"      then value.matches?(/\A[1-9]00\z/)
     when "text-align"       then value == "left"
     when "box-sizing"       then value == "border-box"
@@ -219,10 +237,10 @@ class ClayProfile
       break if scan.skip('>') || (tag == "input" && scan.skip("/>"))
       at = scan.byte_offset
       name = scan.scan(/[\w:.-]+/)
-      unless name && (name == "class" || name.matches?(/\A(?:aria-|data-(?!mochi-))[a-z][a-z0-9-]*\z/) ||
+      unless name && (name.in?("class", "title") || name.matches?(/\A(?:aria-|data-(?!mochi-))[a-z][a-z0-9-]*\z/) ||
              (tag == "button" && name.in?("onclick", "tabindex", "ref", "disabled")) || child_attribute?(name, child) ||
              (tag == "label" && name == "for") ||
-             (tag == "input" && name.in?("id", "type", "ref", "tabindex", "disabled", "bind:value", "bind:checked", "oninput", "onchange")))
+             (tag == "input" && name.in?("id", "type", "ref", "tabindex", "disabled", "bind:value", "bind:checked", "oninput", "onchange", "placeholder")))
         reject(@path, line_at(html, at, line), "unsupported attribute '#{name}' on <#{tag}>")
       end
       if tag.in?("input", "label") && attrs.has_key?(name)
@@ -317,7 +335,8 @@ class ClayProfile
       method = node.child_by_field_name("method").try(&.text)
       uses_storage = receiver == "Mochi" && !!method.try { |name| STORAGE_OPERATIONS.includes?(name) }
       if receiver && method &&
-         ((receiver == "Mochi" && !SHARED_MOCHI_OPERATIONS.includes?(method)) || capability_receivers.includes?(receiver))
+         ((receiver == "Mochi" && !SHARED_MOCHI_OPERATIONS.includes?(method)) ||
+          (capability_receivers.includes?(receiver) && !(receiver == "Time" && method.in?("now", "at"))))
         operation = "#{receiver}.#{method}"
         if receiver == "Mochi" && method == "host_async" && (args = node.child_by_field_name("arguments"))
           if args.named_child_count >= 2 && args.named_child(0).type == "string" && args.named_child(1).type == "string"

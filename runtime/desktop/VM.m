@@ -1,8 +1,84 @@
 #import "Native.h"
+#import "mochi_capacity_profile.h"
 #import <CommonCrypto/CommonDigest.h>
 
 void DesktopFailure(NSString *reason) {
     @throw [NSException exceptionWithName:@"MochiDesktopError" reason:reason userInfo:nil];
+}
+
+static void (^desktopDownloadObserver)(NSString *, NSData *);
+static BOOL desktopDownloadPending;
+
+static NSUInteger desktopJSONFetchLimit(void) {
+    return MIN(98304, (MOCHI_FETCH_CAPACITY * 3UL) / 4);
+}
+
+void DesktopObserveDownloads(void (^observer)(NSString *, NSData *)) {
+    desktopDownloadObserver = [observer copy];
+}
+
+static BOOL desktopValidDownloadName(NSString *name) {
+    NSCharacterSet *invalid = [NSCharacterSet characterSetWithCharactersInString:@"/:\\"];
+    return name.length && ![name isEqual:@"."] && ![name isEqual:@".."] &&
+        [name rangeOfCharacterFromSet:invalid].location == NSNotFound &&
+        [name rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location == NSNotFound;
+}
+
+static const char *desktopSaveData(NSString *name, NSData *data) {
+    NSWindow *window = NSApp.keyWindow ?: NSApp.mainWindow;
+    if (!window) {
+        for (NSWindow *candidate in NSApp.orderedWindows) {
+            if (candidate.isVisible && [candidate.contentView isKindOfClass:DesktopView.class]) {
+                window = candidate;
+                break;
+            }
+        }
+    }
+    if (desktopDownloadObserver) {
+        desktopDownloadObserver(name, data);
+        return NULL;
+    }
+    if (desktopDownloadPending || !window || window.attachedSheet)
+        return "download: no available desktop window for the Save dialog";
+    desktopDownloadPending = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!window.isVisible || window.attachedSheet) {
+            desktopDownloadPending = NO;
+            return;
+        }
+        NSSavePanel *panel = [NSSavePanel savePanel];
+        panel.nameFieldStringValue = name;
+        [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
+            desktopDownloadPending = NO;
+            if (response != NSModalResponseOK) return;
+            NSError *writeError = nil;
+            if (![data writeToURL:panel.URL options:NSDataWritingAtomic error:&writeError])
+                [NSApp presentError:writeError];
+        }];
+    });
+    return NULL;
+}
+
+int mochi_desktop_download(const char *filename, size_t filenameLength,
+                           const uint8_t *const *parts, const size_t *lengths,
+                           size_t count, char *error, size_t errorCapacity) {
+    NSString *name = [[NSString alloc] initWithBytes:filename length:filenameLength encoding:NSUTF8StringEncoding];
+    const char *failure = desktopValidDownloadName(name) ? NULL :
+        "download: expected a file name without path separators or control characters";
+    size_t total = 0;
+    for (size_t index = 0; !failure && index < count; index++) {
+        if (lengths[index] > 1024 * 1024 - total) failure = "download: exceeds desktop's 1 MiB file limit";
+        else total += lengths[index];
+    }
+    if (!failure) {
+        NSMutableData *data = [NSMutableData dataWithCapacity:total];
+        for (size_t index = 0; index < count; index++)
+            if (lengths[index]) [data appendBytes:parts[index] length:lengths[index]];
+        failure = desktopSaveData(name, data);
+    }
+    if (!failure) return 0;
+    if (errorCapacity) strlcpy(error, failure, errorCapacity);
+    return -1;
 }
 
 BOOL DesktopPrintToolchainInfo(int argc, const char **argv) {
@@ -109,6 +185,7 @@ static NSURL *storageDirectory(void) {
         failIn(root, @"initialize", [NSString stringWithFormat:@"capacity profile mismatch (scene %@, VM %@)",
                                        fingerprint ?: @"missing", runtimeFingerprint]);
     if (mochi_native_open() != 0) vmFailure(root, @"initialize");
+    mochi_native_enable_fetch();
     if ([_scene[@"storage"] boolValue]) {
         NSString *identity = _scene[@"app_id"];
         if (![identity isKindOfClass:NSString.class] || !identity.length) failIn(root, @"initialize", @"missing storage app identity");
@@ -138,13 +215,19 @@ static NSURL *storageDirectory(void) {
         CC_SHA256(body.bytes, (CC_LONG)body.length, digest);
         NSData *identity = [NSData dataWithBytes:digest length:sizeof(digest)];
         if ([loaded containsObject:identity]) continue;
+        char prefix[10] = "RITE0400";
+
+        NSUInteger size = body.length + 10;
+        prefix[8] = (char)(size >> 24);
+        prefix[9] = (char)(size >> 16);
         NSMutableData *irep __attribute__((objc_precise_lifetime)) =
-            [NSMutableData dataWithBytes:"RITE0400\0\0" length:10];
+            [NSMutableData dataWithBytes:prefix length:10];
         [irep appendData:body];
         if (mochi_native_load(bytes(irep)) != 0) {
             [_storage restoreMirror];
             vmFailure(root, file);
         }
+        if (mochi_native_take_fetch().length) failIn(root, file, @"fetch requires a mounted component");
         NSArray *effects = takeEffects(root, file);
         for (NSDictionary *entry in effects) {
             NSString *error = [_storage applyEffect:entry from:nil];
@@ -157,6 +240,66 @@ static NSURL *storageDirectory(void) {
 }
 @end
 
+@interface DesktopFetchDelegate : NSObject <NSURLSessionTaskDelegate>
+@end
+
+@implementation DesktopFetchDelegate
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
+             completionHandler:(void (^)(NSURLRequest *))completionHandler {
+    completionHandler(nil);
+}
+@end
+
+static NSURLSession *desktopFetchSession(void) {
+    static NSURLSession *session;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+        configuration.HTTPShouldSetCookies = NO;
+        configuration.URLCredentialStorage = nil;
+        configuration.URLCache = nil;
+        configuration.timeoutIntervalForResource = 10;
+        session = [NSURLSession sessionWithConfiguration:configuration delegate:[DesktopFetchDelegate new] delegateQueue:nil];
+    });
+    return session;
+}
+
+static NSString *desktopAPIOrigin;
+static NSString *desktopAPISessionMeta;
+static NSString *desktopAPISessionHeader;
+
+void DesktopConfigureAPI(NSString *origin, NSString *sessionMeta, NSString *sessionHeader) {
+    desktopAPIOrigin = [origin copy];
+    desktopAPISessionMeta = [sessionMeta copy];
+    desktopAPISessionHeader = [sessionHeader copy];
+}
+
+static NSURL *desktopFetchURL(NSString *path) {
+    NSString *origin = desktopAPIOrigin ?: NSProcessInfo.processInfo.environment[@"MOCHI_DESKTOP_API_ORIGIN"];
+    NSURLComponents *base = [NSURLComponents componentsWithString:origin ?: @""];
+    if (![@[@"127.0.0.1", @"localhost", @"[::1]", @"::1"] containsObject:base.host ?: @""] ||
+        ![base.scheme isEqual:@"http"] || base.user || base.password || base.query || base.fragment ||
+        (base.path.length && ![base.path isEqual:@"/"])) return nil;
+    if (![path hasPrefix:@"/"] || [path hasPrefix:@"//"]) return nil;
+    NSURL *url = [NSURL URLWithString:path relativeToURL:base.URL].absoluteURL;
+    if (![url.host isEqual:base.URL.host] || ![url.scheme isEqual:@"http"] ||
+        (url.port != base.port && ![url.port isEqual:base.port]) || url.user || url.password) return nil;
+    return url;
+}
+
+static NSString *desktopSessionToken(NSData *data) {
+    NSString *name = desktopAPISessionMeta ?: NSProcessInfo.processInfo.environment[@"MOCHI_DESKTOP_SESSION_META"];
+    if (!name.length || data.length > 262144) return nil;
+    NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if (!html) return nil;
+    NSString *pattern = [NSString stringWithFormat:@"<meta name=\"%@\" content=\"([a-fA-F0-9]{32,128})\">",
+        [NSRegularExpression escapedPatternForString:name]];
+    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
+    NSTextCheckingResult *match = [regex firstMatchInString:html options:0 range:NSMakeRange(0, html.length)];
+    return match ? [html substringWithRange:[match rangeAtIndex:1]] : nil;
+}
+
 @implementation DesktopVM {
     MochiNativeInstance _instance;
     NSDictionary<NSNumber *, NSString *> *_patches;
@@ -164,7 +307,14 @@ static NSURL *storageDirectory(void) {
     NSMutableArray<NSDictionary *> *_events;
     NSMutableArray<NSString *> *_focusRequests;
     NSMutableArray<NSString *> *_hostErrors;
+    NSString *_sessionToken;
     DesktopStorage *_storage;
+    NSMutableDictionary<NSNumber *, NSURLSessionDataTask *> *_requests;
+    NSData *_selectedJSON;
+    NSString *_selectedJSONDigest;
+    NSString *_selectedJSONName;
+    NSOpenPanel *_jsonPanel;
+    NSNumber *_jsonRequest;
     BOOL _closing;
 }
 
@@ -189,6 +339,7 @@ static NSData *jsonData(NSDictionary *scene, NSString *method, id value) {
     if (!(self = [super init])) return nil;
     _storage = storage;
     _hostErrors = [NSMutableArray array];
+    _requests = [NSMutableDictionary dictionary];
     _scene = scene;
     if (!_scene) DesktopFailure(@"Missing desktop component descriptor");
     _events = [NSMutableArray array];
@@ -224,6 +375,7 @@ static NSData *jsonData(NSDictionary *scene, NSString *method, id value) {
         _attributes = [attributes copy];
     } @catch (NSException *e) {
         mochi_native_take_effects();
+        mochi_native_take_fetch();
         [_storage restoreMirror];
         _closing = YES;
         if (ranMounted) {
@@ -237,12 +389,15 @@ static NSData *jsonData(NSDictionary *scene, NSString *method, id value) {
 }
 
 - (void)releaseInstance {
+    for (NSURLSessionDataTask *task in _requests.allValues) [task cancel];
+    [_requests removeAllObjects];
     MochiNativeInstance instance = _instance;
     _instance = 0;
     if (instance) {
         [_storage removeSubscriptions:self];
         mochi_native_unmount(instance);
         mochi_native_take_effects();
+        mochi_native_take_fetch();
     }
 }
 
@@ -266,6 +421,7 @@ static NSData *jsonData(NSDictionary *scene, NSString *method, id value) {
         _patches = DesktopApplyPatches(_scene, method, _patches, patches);
     } @catch (NSException *error) {
         mochi_native_take_effects();
+        mochi_native_take_fetch();
         [_storage restoreMirror];
         @throw;
     }
@@ -274,6 +430,8 @@ static NSData *jsonData(NSDictionary *scene, NSString *method, id value) {
 
 - (void)consumeEffects:(NSString *)method {
     NSArray *effects;
+    MochiNativeBytes pending = mochi_native_take_fetch();
+    NSData *fetch = pending.length ? [NSData dataWithBytes:pending.data length:pending.length] : nil;
     @try { effects = takeEffects(_scene, method); }
     @catch (NSException *error) { [_storage restoreMirror]; @throw; }
     NSString *ownHandle = [NSString stringWithFormat:@"%llu", (unsigned long long)_instance];
@@ -311,6 +469,259 @@ static NSData *jsonData(NSDictionary *scene, NSString *method, id value) {
         }
     }
     if (mutatedStorage) [_storage restoreMirror];
+    if (fetch) [self consumeFetch:fetch method:method owner:ownHandle];
+}
+
+static NSData *desktopJSONBody(NSData *fields, NSData *selection) {
+    id object = [NSJSONSerialization JSONObjectWithData:fields options:0 error:NULL];
+    if (![object isKindOfClass:NSDictionary.class] || object[@"state"]) return nil;
+    NSMutableData *combined = [NSMutableData dataWithBytes:"{\"state\":" length:9];
+    [combined appendData:selection];
+    if ([object count]) {
+        NSData *encoded = [NSJSONSerialization dataWithJSONObject:object options:0 error:NULL];
+        if (!encoded.length) return nil;
+        [combined appendBytes:"," length:1];
+        [combined appendBytes:(const char *)encoded.bytes + 1 length:encoded.length - 1];
+    } else {
+        [combined appendBytes:"}" length:1];
+    }
+    return combined.length <= 524288 ? combined : nil;
+}
+
+- (void)sendSelectedJSON:(NSData *)fields identifier:(NSNumber *)identifier
+                 request:(NSMutableURLRequest *)request callback:(NSString *)callback session:(BOOL)session dataOnly:(BOOL)dataOnly {
+    NSData *body = _selectedJSON ? desktopJSONBody(fields, _selectedJSON) : nil;
+    if (!body) {
+        [self finishFetch:callback status:0 body:nil error:_selectedJSON ?
+            @"The selected JSON and request fields exceed the upload limit." : @"Choose a valid JSON file first."];
+        return;
+    }
+    request.HTTPBody = body;
+    [self startFetch:identifier request:request callback:callback session:session retried:NO saveAs:nil dataOnly:dataOnly];
+}
+
+- (void)readSelectedJSON:(NSURL *)url fields:(NSData *)fields identifier:(NSNumber *)identifier
+                  request:(NSMutableURLRequest *)request callback:(NSString *)callback session:(BOOL)session dataOnly:(BOOL)dataOnly {
+    NSNumber *regular = nil;
+    [url getResourceValue:&regular forKey:NSURLIsRegularFileKey error:NULL];
+    NSFileHandle *file = regular.boolValue ? [NSFileHandle fileHandleForReadingFromURL:url error:NULL] : nil;
+    NSData *bytes = [file readDataUpToLength:524289 error:NULL];
+    [file closeFile];
+    id object = bytes.length && bytes.length <= 524288 ?
+        [NSJSONSerialization JSONObjectWithData:bytes options:0 error:NULL] : nil;
+    if (![object isKindOfClass:NSDictionary.class]) {
+        [self finishFetch:callback status:0 body:nil error:@"Choose a JSON object in a file of at most 512 KiB."];
+        return;
+    }
+    _selectedJSON = [NSJSONSerialization dataWithJSONObject:object
+        options:NSJSONWritingSortedKeys | NSJSONWritingWithoutEscapingSlashes error:NULL];
+    _selectedJSONName = url.lastPathComponent;
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(_selectedJSON.bytes, (CC_LONG)_selectedJSON.length, digest);
+    NSMutableString *hex = [NSMutableString stringWithCapacity:sizeof(digest) * 2];
+    for (NSUInteger index = 0; index < sizeof(digest); index++) [hex appendFormat:@"%02x", (unsigned int)digest[index]];
+    _selectedJSONDigest = hex;
+    [self sendSelectedJSON:fields identifier:identifier request:request callback:callback session:session dataOnly:dataOnly];
+}
+
+- (void)chooseJSON:(NSData *)fields identifier:(NSNumber *)identifier
+           request:(NSMutableURLRequest *)request callback:(NSString *)callback session:(BOOL)session dataOnly:(BOOL)dataOnly {
+    _selectedJSON = nil;
+    _selectedJSONDigest = nil;
+    _selectedJSONName = nil;
+#ifdef MOCHI_DESKTOP_CAPTURE
+    NSString *fixture = NSProcessInfo.processInfo.environment[@"MOCHI_DESKTOP_CAPTURE_JSON_FILE"];
+    if (fixture.length) {
+        [self readSelectedJSON:[NSURL fileURLWithPath:fixture] fields:fields identifier:identifier
+                       request:request callback:callback session:session dataOnly:dataOnly];
+        return;
+    }
+#endif
+    NSWindow *window = self.hostView.window ?: NSApp.keyWindow ?: NSApp.mainWindow;
+    if (_jsonPanel || !window || window.attachedSheet) {
+        [self finishFetch:callback status:0 body:nil error:@"Could not open the file chooser."];
+        return;
+    }
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.allowedFileTypes = @[@"json"];
+    _jsonPanel = panel;
+    _jsonRequest = identifier;
+    __weak DesktopVM *weakSelf = self;
+    [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
+        DesktopVM *vm = weakSelf;
+        if (!vm || ![vm->_jsonRequest isEqual:identifier]) return;
+        vm->_jsonPanel = nil;
+        vm->_jsonRequest = nil;
+        if (response != NSModalResponseOK) {
+            [vm finishFetch:callback status:0 body:nil error:@"File selection canceled."];
+            return;
+        }
+        [vm readSelectedJSON:panel.URL fields:fields identifier:identifier request:request callback:callback session:session dataOnly:dataOnly];
+    }];
+}
+
+- (void)consumeFetch:(NSData *)records method:(NSString *)method owner:(NSString *)owner {
+    NSString *wire = [[NSString alloc] initWithData:records encoding:NSUTF8StringEncoding];
+    if (!wire) failIn(_scene, method, @"invalid UTF-8 in native fetch batch");
+    for (NSString *line in [wire componentsSeparatedByString:@"\n"]) {
+        if (!line.length) continue;
+        id record = [NSJSONSerialization JSONObjectWithData:[line dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+        if (![record isKindOfClass:NSDictionary.class] || ![record[@"instance"] isEqual:owner] ||
+            ![record[@"id"] isKindOfClass:NSNumber.class]) failIn(_scene, method, @"invalid native fetch record");
+
+        NSNumber *identifier = record[@"id"];
+        if ([record[@"cancel"] boolValue]) {
+            if ([_jsonRequest isEqual:identifier]) {
+                _jsonRequest = nil;
+                [_jsonPanel cancel:nil];
+                _jsonPanel = nil;
+            }
+            [_requests[identifier] cancel];
+            [_requests removeObjectForKey:identifier];
+            continue;
+        }
+        if (_closing) continue;
+        NSString *callback = record[@"callback"];
+        NSString *path = record[@"url"];
+        NSDictionary *options = record[@"options"];
+        if (![callback isKindOfClass:NSString.class] || ![path isKindOfClass:NSString.class] ||
+            ![options isKindOfClass:NSDictionary.class]) failIn(_scene, method, @"invalid native fetch request");
+
+        NSURL *url = desktopFetchURL(path);
+        id requestMethod = options[@"method"] ?: @"GET";
+        BOOL post = [requestMethod isEqual:@"POST"];
+        BOOL session = [options[@"session"] isEqual:@YES];
+        BOOL dataOnly = [options[@"data_only"] isEqual:@YES];
+        id body = options[@"body"];
+        NSString *saveAs = options[@"save_as"];
+        NSString *jsonFile = options[@"json_file"];
+        NSData *bodyData = post && [body isKindOfClass:NSString.class] ? [body dataUsingEncoding:NSUTF8StringEncoding] : nil;
+        NSString *rejection = nil;
+        if (!url) rejection = @"Configure a loopback desktop API origin";
+        else if (session && !(desktopAPISessionHeader ?: NSProcessInfo.processInfo.environment[@"MOCHI_DESKTOP_SESSION_HEADER"]).length)
+            rejection = @"Configure desktop session discovery";
+        else if (!post && (![requestMethod isEqual:@"GET"] || body))
+            rejection = @"Native fetch supports GET and JSON POST requests";
+        else if (post && body && (!bodyData || bodyData.length > (dataOnly ? desktopJSONFetchLimit() : 32768)))
+            rejection = @"Native POST body exceeds the JSON request limit or is not UTF-8";
+        else if (saveAs && (post || ![saveAs isKindOfClass:NSString.class] || !desktopValidDownloadName(saveAs)))
+            rejection = @"Native downloads require a GET and a valid file name";
+        else if (jsonFile && (!post || (![jsonFile isEqual:@"choose"] && ![jsonFile isEqual:@"reuse"])))
+            rejection = @"Native JSON files require a POST and choose or reuse";
+        else if (_requests.count >= 16) rejection = @"Too many native fetch requests";
+
+        __weak DesktopVM *weakSelf = self;
+        if (rejection) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [weakSelf finishFetch:callback status:0 body:nil error:rejection];
+            });
+            continue;
+        }
+
+        NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+        if (post) {
+            request.HTTPMethod = @"POST";
+            request.HTTPBody = bodyData;
+            [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+        }
+        if (jsonFile) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                DesktopVM *vm = weakSelf;
+                if (!vm || vm->_closing) return;
+                if ([jsonFile isEqual:@"choose"])
+                    [vm chooseJSON:bodyData identifier:identifier request:request callback:callback session:session dataOnly:dataOnly];
+                else
+                    [vm sendSelectedJSON:bodyData identifier:identifier request:request callback:callback session:session dataOnly:dataOnly];
+            });
+        } else {
+            [self startFetch:identifier request:request callback:callback session:session retried:NO saveAs:saveAs
+                      dataOnly:dataOnly];
+        }
+    }
+}
+
+- (void)startFetch:(NSNumber *)identifier request:(NSMutableURLRequest *)request callback:(NSString *)callback
+           session:(BOOL)session retried:(BOOL)retried saveAs:(NSString *)saveAs dataOnly:(BOOL)dataOnly {
+    NSString *header = desktopAPISessionHeader ?: NSProcessInfo.processInfo.environment[@"MOCHI_DESKTOP_SESSION_HEADER"];
+    BOOL discovering = session && !_sessionToken;
+    NSURLRequest *outgoing = request;
+    if (discovering) {
+        outgoing = [NSURLRequest requestWithURL:desktopFetchURL(@"/") cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                  timeoutInterval:10];
+    } else if (session) {
+        [request setValue:_sessionToken forHTTPHeaderField:header];
+    }
+    __weak DesktopVM *weakSelf = self;
+    NSURLSessionDataTask *task = [desktopFetchSession() dataTaskWithRequest:outgoing
+        completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                DesktopVM *vm = weakSelf;
+                if (!vm || !vm->_requests[identifier]) return;
+                [vm->_requests removeObjectForKey:identifier];
+                NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? [(NSHTTPURLResponse *)response statusCode] : 0;
+                if (discovering) {
+                    vm->_sessionToken = status == 200 && !error ? desktopSessionToken(data) : nil;
+                    if (!vm->_sessionToken) {
+                        [vm finishFetch:callback status:0 body:nil error:@"Could not establish a desktop session"];
+                        return;
+                    }
+                    [vm startFetch:identifier request:request callback:callback session:YES retried:retried saveAs:saveAs dataOnly:dataOnly];
+                    return;
+                }
+                if (session && status == 403 && !retried && [request.HTTPMethod isEqual:@"GET"]) {
+                    vm->_sessionToken = nil;
+                    [vm startFetch:identifier request:request callback:callback session:YES retried:YES saveAs:saveAs dataOnly:dataOnly];
+                    return;
+                }
+                NSString *failure = error.localizedDescription;
+                if (saveAs && !failure && status >= 200 && status < 300) {
+                    if (data.length > 16 * 1024 * 1024) failure = @"Native download exceeds 16 MiB";
+                    else {
+                        const char *saveError = desktopSaveData(saveAs, data ?: NSData.data);
+                        if (saveError) failure = @(saveError);
+                    }
+                }
+                [vm finishFetch:callback status:status body:saveAs ? nil : data error:failure dataOnly:dataOnly];
+            });
+        }];
+    _requests[identifier] = task;
+    [task resume];
+}
+
+- (void)finishFetch:(NSString *)callback status:(NSInteger)status body:(NSData *)data error:(NSString *)error {
+    [self finishFetch:callback status:status body:data error:error dataOnly:NO];
+}
+
+- (void)finishFetch:(NSString *)callback status:(NSInteger)status body:(NSData *)data error:(NSString *)error dataOnly:(BOOL)dataOnly {
+    if (!_instance || _closing) return;
+    NSUInteger limit = dataOnly ? desktopJSONFetchLimit() : 5000;
+    if (data.length > limit) error = [NSString stringWithFormat:@"Native fetch response exceeds %lu bytes", (unsigned long)limit];
+    NSString *body = error || !data || dataOnly ? @"" : [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if (!body) { error = @"Native fetch response is not UTF-8"; body = @""; }
+    id parsed = !error && data.length ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingFragmentsAllowed error:NULL] : nil;
+    if (dataOnly && data.length && !parsed && !error) error = @"Native fetch response is not valid JSON";
+    BOOL ok = !error && status >= 200 && status < 300;
+    if (!ok && !error) error = [NSString stringWithFormat:@"HTTP %ld", (long)status];
+    NSMutableDictionary *response = [@{@"status":@(status), @"ok":@(ok), @"body":body,
+        @"data":parsed ?: NSNull.null, @"error":error ?: (id)NSNull.null,
+        @"file_digest":_selectedJSONDigest ?: @"",
+        @"file_name":_selectedJSONName ?: @"",
+        @"received_at":@((int64_t)NSDate.date.timeIntervalSince1970)} mutableCopy];
+    @try {
+        NSData *name __attribute__((objc_precise_lifetime)) = [callback dataUsingEncoding:NSUTF8StringEncoding];
+        NSData *json __attribute__((objc_precise_lifetime)) = jsonData(_scene, callback, response);
+        if (dataOnly && json.length > MOCHI_FETCH_CAPACITY) {
+            response[@"ok"] = @NO;
+            response[@"data"] = NSNull.null;
+            response[@"error"] = @"Native fetch JSON exceeds the callback envelope";
+            json = jsonData(_scene, callback, response);
+        }
+        if (mochi_native_deliver_fetch(_instance, bytes(name), bytes(json)) != 0) [self failedEntry:callback];
+        [self flush:callback];
+        [self.hostView storageUpdated:self];
+    } @catch (NSException *exception) {
+        [self reportHostError:exception.reason];
+    }
 }
 
 - (void)reportHostError:(NSString *)reason {
@@ -352,7 +763,10 @@ static NSData *jsonData(NSDictionary *scene, NSString *method, id value) {
         if (mochi_native_set_props(_instance, bytes(json)) != 0) [self failedEntry:@"props"];
     }
     _attributes = [attributes copy];
-    if (props.count) [self flush:@"props"];
+    if (props.count) {
+        if (_scene[@"methods"][@"props_updated"]) [self lifecycle:@"props_updated"];
+        [self flush:@"props"];
+    }
 }
 
 - (int64_t)arity:(NSString *)method {
@@ -382,6 +796,9 @@ static NSData *jsonData(NSDictionary *scene, NSString *method, id value) {
 - (void)close {
     if (!_instance) return;
     _closing = YES;
+    _jsonRequest = nil;
+    [_jsonPanel cancel:nil];
+    _jsonPanel = nil;
     [_storage removeSubscriptions:self];
     @try {
         [self lifecycle:@"unmounted"];

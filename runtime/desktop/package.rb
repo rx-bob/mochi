@@ -37,6 +37,23 @@ Dir.mktmpdir(".mochi-desktop-", output) do |work|
     FileUtils.cp(File.join(compiled, "components", name), File.join(resources, name))
   end
 
+  image_assets = scene.delete("image_assets")
+  if image_assets
+    project_root = File.realpath(project)
+    scene["images"] = image_assets.to_h do |id, relative|
+      unless id.match?(/\A[a-z][a-z0-9-]*\z/) && relative.match?(%r{\Apublic/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.png\z})
+        abort "invalid desktop image resource #{id.inspect}"
+      end
+      source = File.join(project_root, relative)
+      unless File.file?(source) && File.realpath(source) == source
+        abort "desktop image #{id.inspect} must be a local file at #{relative}"
+      end
+      name = "image-#{id}.png"
+      FileUtils.cp(source, File.join(resources, name))
+      [id, name]
+    end
+  end
+
   scene["fonts"] = scene.delete("font_assets").to_h do |id, face|
     source = File.join(project, face.fetch("file"))
     if File.extname(source) == ".woff2"

@@ -68,7 +68,7 @@ class RubyTestRunner
       end
 
       if target.desktop?
-        run_desktop(workspace, bundle_dir, plan_path, PortableProject.read(stage_dir).not_nil!.bundle_name)
+        run_desktop(workspace, stage_dir, bundle_dir, plan_path, PortableProject.read(stage_dir).not_nil!.bundle_name)
       else
         run_browser(workspace, bundle_dir, plan_path, selected.not_nil!, node_modules.not_nil!)
       end
@@ -99,14 +99,25 @@ class RubyTestRunner
     ).exit_code
   end
 
-  private def run_desktop(workspace, bundle_dir, plan_path, bundle_name) : Int32
-    tools = InstallationPaths.new.desktop_tools!
+  private def run_desktop(workspace, stage_dir, bundle_dir, plan_path, bundle_name) : Int32
+    paths = InstallationPaths.new
+    tools = paths.desktop_tools!
     runner = tools.replay
+    gvm = tools.gvm
+    profile_path = File.join(stage_dir, "capacity.json")
+    if File.file?(profile_path)
+      profile = CapacityConfig.read(profile_path)
+      if profile.fingerprint != CapacityConfig.default.fingerprint
+        root = paths.gvm_root || raise "Mochi setup: GVM source not found for custom desktop capacity"
+        gvm = CapacityArtifactBuilder.new(root, profile).build_native(File.join(workspace, "native-gvm"))
+        runner = nil
+      end
+    end
     unless runner
       host = File.dirname(tools.packager)
       runner = File.join(workspace, "mochi-test-desktop")
       status = Process.run(File.join(host, "build_host.sh"),
-        [tools.gvm.not_nil!, File.join(host, "test/replay.m"), runner], output: STDOUT, error: STDERR)
+        [gvm.not_nil!, File.join(host, "test/replay.m"), runner], output: STDOUT, error: STDERR)
       return status.exit_code unless status.success?
     end
 
@@ -120,6 +131,8 @@ class RubyTestRunner
     if declaration = PortableProject.declaration_path(project_root)
       FileUtils.cp(declaration, stage_dir)
     end
+    profile = File.join(project_root, "capacity.json")
+    FileUtils.cp(profile, stage_dir) if File.file?(profile)
     %w[lib icons public].each do |name|
       source = File.join(project_root, name)
       next unless Dir.exists?(source)

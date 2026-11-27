@@ -18,6 +18,8 @@ struct PortableWindow
 
   getter inset : Int32 = 0
   getter max_width : Int32?
+  getter initial_width : Int32?
+  getter initial_height : Int32?
 
   def host_css : String
     ":host{display:block;box-sizing:border-box;margin:#{inset}px;" +
@@ -27,6 +29,10 @@ struct PortableWindow
   def validate : Nil
     unless (0..9999).includes?(inset) && max_width.try { |width| (1..9999).includes?(width) } != false
       raise "#{PortableProject::FILE_NAME}: window inset must be 0–9999 and max_width must be 1–9999 logical pixels"
+    end
+    unless initial_width.try { |width| (220..9999).includes?(width) } != false &&
+           initial_height.try { |height| (180..9999).includes?(height) } != false
+      raise "#{PortableProject::FILE_NAME}: window initial_width must be 220–9999 and initial_height must be 180–9999 logical pixels"
     end
   end
 end
@@ -44,7 +50,9 @@ struct PortableProject
   getter app_id : String
   getter display_name : String
   getter fonts : Hash(String, PortableFontDeclaration)
+  getter images : Hash(String, String) = {} of String => String
   getter window : PortableWindow?
+  getter desktop_sans_serif : String?
 
   def self.declaration_path(project_dir : String) : String?
     path = File.join(project_dir, FILE_NAME)
@@ -75,6 +83,11 @@ struct PortableProject
     end
     if display_name.strip.empty? || display_name.each_char.any?(&.control?)
       raise "#{FILE_NAME}: display_name must be nonempty text"
+    end
+    if family = desktop_sans_serif
+      if family.strip.empty? || family.each_char.any?(&.control?)
+        raise "#{FILE_NAME}: desktop_sans_serif must be a nonempty system font family name"
+      end
     end
     window.try(&.validate)
     project_root = File.realpath(project_dir)

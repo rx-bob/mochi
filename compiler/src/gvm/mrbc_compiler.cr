@@ -17,9 +17,10 @@ require "./capacity_config"
 require "./capacity_artifact_builder"
 
 class MrbcCompiler
-  RITE_HEADER     = "RITE0400\u0000\u0000"
-  COMPONENTS_DIR  = "components"
-  COMPILE_WORKERS = 4
+  RITE_MAGIC       = "RITE0400"
+  RITE_PREFIX_SIZE = 10
+  COMPONENTS_DIR   = "components"
+  COMPILE_WORKERS  = 4
 
   @capacity_artifacts : CapacityArtifactBuilder::Artifacts?
 
@@ -535,8 +536,8 @@ class MrbcCompiler
   end
 
   private def strip_rite_header(bytecode : Bytes, tag_name : String) : Bytes
-    header_size = RITE_HEADER.bytesize
-    unless bytecode.size > header_size && bytecode[0, header_size] == RITE_HEADER.to_slice
+    header_size = RITE_PREFIX_SIZE
+    unless bytecode.size > header_size && bytecode[0, RITE_MAGIC.bytesize] == RITE_MAGIC.to_slice
       raise "invalid RITE header for #{tag_name}"
     end
 

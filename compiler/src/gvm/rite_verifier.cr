@@ -187,7 +187,7 @@ class RiteVerifier
       if op == 115 || op == 116 || op == 117
         raise "Truncated extension opcode in #{context} (IREP ##{index} at pc=#{pc})" if pc + 1 >= iseq.size
         extended_op = iseq[pc + 1]
-        unless extended_op == 99 || extended_op == 106 || extended_op == 112
+        unless extended_op.in?(99, 106, 107, 108, 112)
           raise Unsupported.new("extended #{OPCODE_NAMES[extended_op]? || "OP_UNKNOWN_#{extended_op}"}", context, index, pc)
         end
         widths = case op
@@ -195,14 +195,16 @@ class RiteVerifier
                  when 116 then {1, 2}
                  else          {2, 2}
                  end
+        fused = extended_op == 107 || extended_op == 108
         operand_count = extended_op == 112 ? 1 : 2
         a_width = widths[0]
         b_width = operand_count == 2 ? widths[1] : 0
         operands_at = pc + 2
-        size = a_width + b_width
+        size = a_width + b_width + (fused ? 1 : 0)
         raise "Truncated extension operands in #{context} (IREP ##{index} at pc=#{pc})" if operands_at + size > iseq.size
         a = read_operand(iseq, operands_at, a_width)
         b = operand_count == 2 ? read_operand(iseq, operands_at + a_width, b_width) : 0
+        b = iseq[operands_at + size - 1].to_i if fused
         validate_definition_operands!(extended_op, a, b, register_count, child_count, context, index, pc)
         pc = operands_at + size
         next

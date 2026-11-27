@@ -4,6 +4,20 @@
 #import "InspectorCapture.h"
 #endif
 
+@interface DesktopView (ReplayWheel)
+- (BOOL)routeWindowWheel:(NSEvent *)event;
+@end
+
+@interface DesktopReplayWheel : NSObject
+@property(nonatomic) NSPoint locationInWindow;
+@property(nonatomic) CGFloat scrollingDeltaY;
+- (BOOL)hasPreciseScrollingDeltas;
+@end
+
+@implementation DesktopReplayWheel
+- (BOOL)hasPreciseScrollingDeltas { return YES; }
+@end
+
 static id readJSON(NSURL *url) {
     NSError *error = nil;
     NSData *data = [NSData dataWithContentsOfURL:url options:0 error:&error];
@@ -39,6 +53,8 @@ static NSString *stepLocation(NSDictionary *step, NSUInteger number) {
     NSString *_lastTag;
     NSString *_expectedError;
     NSMutableArray<NSString *> *_diagnostics;
+    NSString *_downloadName;
+    NSData *_downloadBytes;
 }
 
 - (instancetype)initWithProgram:(DesktopProgram *)program {
@@ -65,9 +81,16 @@ static NSString *stepLocation(NSDictionary *step, NSUInteger number) {
     }
 
     NSMutableArray *diagnostics = _diagnostics;
+    __weak DesktopReplay *weakSelf = self;
+    DesktopObserveDownloads(^(NSString *name, NSData *data) {
+        DesktopReplay *replay = weakSelf;
+        if (!replay) return;
+        replay->_downloadName = name;
+        replay->_downloadBytes = [data copy];
+    });
     _view = [[DesktopView alloc] initWithProgram:_program attributes:attributes
                                     diagnostics:^(NSString *reason) { [diagnostics addObject:reason]; }];
-    _window = [[NSWindow alloc] initWithContentRect:_view.bounds styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+    _window = [[DesktopWindow alloc] initWithContentRect:_view.bounds styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
     _window.releasedWhenClosed = NO;
     _window.autorecalculatesKeyViewLoop = NO;
@@ -85,6 +108,9 @@ static NSString *stepLocation(NSDictionary *step, NSUInteger number) {
 }
 
 - (void)close {
+    DesktopObserveDownloads(nil);
+    _downloadName = nil;
+    _downloadBytes = nil;
     @try { [_view close]; }
     @finally {
         [_window close];
@@ -113,7 +139,7 @@ static BOOL matchesSelector(NSString *selector, NSString *tag, NSDictionary *att
     return attributes[name] && (!value || [attributes[name] isEqual:value]);
 }
 
-- (id)find:(NSString *)selector {
+- (id)findIfPresent:(NSString *)selector {
     NSMutableArray *parts = [NSMutableArray array];
     for (NSString *part in [selector componentsSeparatedByString:@">>>"])
         [parts addObject:[part stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]];
@@ -134,7 +160,13 @@ static BOOL matchesSelector(NSString *selector, NSString *tag, NSDictionary *att
         }
         if (matches) return element;
     }
-    DesktopFailure(@"selector matched no accessible control or text");
+    return nil;
+}
+
+- (id)find:(NSString *)selector {
+    id element = [self findIfPresent:selector];
+    if (!element) DesktopFailure(@"selector matched no accessible control or text");
+    return element;
 }
 
 - (NSButton *)requireButton:(id)element {
@@ -190,12 +222,64 @@ static BOOL matchesSelector(NSString *selector, NSString *tag, NSDictionary *att
     if (_expectedError) DesktopFailure(@"expect_error must be followed by an action");
 }
 
+- (NSPoint)dragPointForElement:(id)element {
+    if ([element isKindOfClass:NSView.class]) {
+        NSView *view = element;
+        return [view convertPoint:NSMakePoint(NSMidX(view.bounds), NSMidY(view.bounds)) toView:nil];
+    }
+    id parent = [element accessibilityParent];
+    if ([element isKindOfClass:NSAccessibilityElement.class] && [parent isKindOfClass:NSView.class]) {
+        NSRect frame = [element accessibilityFrameInParentSpace];
+        return [parent convertPoint:NSMakePoint(NSMidX(frame), NSMidY(frame)) toView:nil];
+    }
+    NSRect frame = [element accessibilityFrame];
+    return [_window convertPointFromScreen:NSMakePoint(NSMidX(frame), NSMidY(frame))];
+}
+
 - (void)runStep:(NSDictionary *)step {
     NSString *operation = step[@"operation"];
     if ([operation isEqual:@"wait"]) return;
+    if ([operation isEqual:@"wheel"]) {
+        DesktopReplayWheel *wheel = [DesktopReplayWheel new];
+        wheel.locationInWindow = [self dragPointForElement:[self find:step[@"selector"]]];
+        wheel.scrollingDeltaY = [step[@"delta_y"] doubleValue];
+        BOOL handled = [_view routeWindowWheel:(NSEvent *)(id)wheel];
+        if (handled != [(step[@"handled"] ?: @YES) boolValue]) DesktopFailure(@"unexpected wheel routing");
+        return;
+    }
+    BOOL spaceDrag = [operation isEqual:@"space_drag"];
+    if ([operation isEqual:@"drag"] || spaceDrag) {
+        if (!_view) DesktopFailure(@"mount a component before dragging");
+        NSPoint start = [self dragPointForElement:[self find:step[@"source"]]];
+        NSPoint end = [self dragPointForElement:[self find:step[@"target"]]];
+        if (spaceDrag) sendTestKey(_window, NSEventTypeKeyDown, @" ", @" ", 49, 0);
+        drag(_window, start, end);
+        if (spaceDrag) sendTestKey(_window, NSEventTypeKeyUp, @" ", @" ", 49, 0);
+        return;
+    }
+    if ([operation isEqual:@"double_click"]) {
+        NSPoint point = [self dragPointForElement:[self find:step[@"selector"]]];
+        for (NSInteger count = 1; count <= 2; count++) {
+            NSEvent *(^mouse)(NSEventType) = ^NSEvent *(NSEventType type) {
+                return [NSEvent mouseEventWithType:type location:point modifierFlags:0
+                    timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:_window.windowNumber context:nil
+                    eventNumber:count clickCount:count pressure:1];
+            };
+            [NSApp postEvent:mouse(NSEventTypeLeftMouseUp) atStart:YES];
+            [_window sendEvent:mouse(NSEventTypeLeftMouseDown)];
+        }
+        return;
+    }
     if ([operation isEqual:@"wait_for"]) {
         if (!_view) DesktopFailure(@"mount a component before waiting for a control");
-        [self find:step[@"selector"]];
+        NSTimeInterval timeout = [step[@"timeout_ms"] doubleValue] / 1000.0;
+        NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + timeout;
+        while (![self findIfPresent:step[@"selector"]]) {
+            if (_view.failureReason) DesktopFailure(_view.failureReason);
+            NSTimeInterval remaining = deadline - NSProcessInfo.processInfo.systemUptime;
+            if (remaining <= 0) DesktopFailure(@"timed out waiting for accessible control or text");
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:MIN(0.01, remaining)]];
+        }
         return;
     }
     if ([operation isEqual:@"checkpoint"]) {
@@ -215,7 +299,16 @@ static BOOL matchesSelector(NSString *selector, NSString *tag, NSDictionary *att
         [self mount:tag props:step[@"props"]];
         return;
     }
-    if (![@[@"unmount", @"press", @"click", @"focus", @"assert_focused", @"assert_text", @"assert_attribute",
+    if ([operation isEqual:@"assert_download"]) {
+        NSArray<NSNumber *> *bytes = step[@"bytes"];
+        NSMutableData *expected = [NSMutableData dataWithLength:bytes.count];
+        uint8_t *buffer = expected.mutableBytes;
+        for (NSUInteger index = 0; index < bytes.count; index++) buffer[index] = bytes[index].unsignedCharValue;
+        if (![_downloadName isEqual:step[@"filename"]] || ![_downloadBytes isEqual:expected])
+            DesktopFailure(@"download filename or bytes differ from the expected file");
+        return;
+    }
+    if (![@[@"unmount", @"press", @"click", @"download", @"focus", @"assert_focused", @"assert_text", @"assert_attribute",
             @"fill", @"assert_value", @"assert_checked"] containsObject:operation])
         DesktopFailure(@"unsupported desktop test operation");
     if (!_view) DesktopFailure(@"mount a component before interacting with it");
@@ -225,14 +318,49 @@ static BOOL matchesSelector(NSString *selector, NSString *tag, NSDictionary *att
     }
     if ([operation isEqual:@"press"]) {
         NSString *key = step[@"key"];
-        if (![_window.firstResponder isKindOfClass:NSTextView.class]) [self requireButton:_window.firstResponder];
+        BOOL windowShortcut = [key isEqual:@"Cmd+K"] || [key isEqual:@"Ctrl+K"] || [key isEqual:@"Alt+Up"] ||
+            [key isEqual:@"Delete"] || [key isEqual:@"Backspace"] || [key isEqual:@"?"];
+        if (!windowShortcut && ![_window.firstResponder isKindOfClass:NSTextView.class])
+            [self requireButton:_window.firstResponder];
         if ([key isEqual:@"Enter"]) press(_window, @"\r", 36);
         else if ([key isEqual:@"Space"]) press(_window, @" ", 49);
         else if ([key isEqual:@"Tab"]) press(_window, @"\t", 48);
-        else DesktopFailure(@"unsupported desktop key; use Enter, Space or Tab");
+        else if ([key isEqual:@"Shift+Tab"]) pressModified(_window, @"\t", @"\t", 48, NSEventModifierFlagShift);
+        else if ([key isEqual:@"Escape"]) press(_window, @"\e", 53);
+        else if ([key isEqual:@"Backspace"]) press(_window, @"\x7f", 51);
+        else if ([key isEqual:@"Delete"]) press(_window, [NSString stringWithFormat:@"%C", (unichar)NSDeleteFunctionKey], 117);
+        else if ([key isEqual:@"?"]) pressModified(_window, @"?", @"/", 44, NSEventModifierFlagShift);
+        else if ([key isEqual:@"Left"]) press(_window, [NSString stringWithFormat:@"%C", (unichar)NSLeftArrowFunctionKey], 123);
+        else if ([key isEqual:@"Right"]) press(_window, [NSString stringWithFormat:@"%C", (unichar)NSRightArrowFunctionKey], 124);
+        else if ([key isEqual:@"Down"]) press(_window, [NSString stringWithFormat:@"%C", (unichar)NSDownArrowFunctionKey], 125);
+        else if ([key isEqual:@"Up"]) press(_window, [NSString stringWithFormat:@"%C", (unichar)NSUpArrowFunctionKey], 126);
+        else if ([key isEqual:@"Alt+Up"]) {
+            NSString *up = [NSString stringWithFormat:@"%C", (unichar)NSUpArrowFunctionKey];
+            pressModified(_window, up, up, 126, NSEventModifierFlagOption);
+        }
+        else if ([key isEqual:@"Shift+Escape"]) pressModified(_window, @"\e", @"\e", 53, NSEventModifierFlagShift);
+        else if ([key isEqual:@"Ctrl+C"]) pressModified(_window, @"\x03", @"c", 8, NSEventModifierFlagControl);
+        else if ([key isEqual:@"Ctrl+K"]) pressModified(_window, @"\x0b", @"k", 40, NSEventModifierFlagControl);
+        else if ([key isEqual:@"Cmd+K"]) pressModified(_window, @"k", @"k", 40, NSEventModifierFlagCommand);
+        else if ([key isEqual:@"Cmd+Z"]) pressModified(_window, @"z", @"z", 6, NSEventModifierFlagCommand);
+        else if ([key isEqual:@"Cmd+Shift+Z"]) pressModified(_window, @"Z", @"Z", 6,
+            NSEventModifierFlagCommand | NSEventModifierFlagShift);
+        else if ([key isEqual:@"Ctrl+Z"]) pressModified(_window, @"\x1a", @"z", 6, NSEventModifierFlagControl);
+        else if ([key isEqual:@"Ctrl+Shift+Z"]) pressModified(_window, @"\x1a", @"Z", 6,
+            NSEventModifierFlagControl | NSEventModifierFlagShift);
+        else if (key.length && [key rangeOfComposedCharacterSequenceAtIndex:0].length == key.length) press(_window, key, 0);
+        else DesktopFailure(@"unsupported desktop key");
     } else {
         id element = [self find:step[@"selector"]];
-        if ([operation isEqual:@"click"]) {
+        if ([operation isEqual:@"download"]) {
+            _downloadName = nil;
+            _downloadBytes = nil;
+            click(_window, [self requireButton:element]);
+            NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:30];
+            while (!_downloadBytes && !self->_view.failureReason && deadline.timeIntervalSinceNow > 0)
+                [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+            if (!_downloadBytes) DesktopFailure(_view.failureReason ?: @"timed out waiting for a download");
+        } else if ([operation isEqual:@"click"]) {
             if ([element isKindOfClass:NSTextField.class]) click(_window, element);
             else click(_window, [self requireButton:element]);
         } else if ([operation isEqual:@"focus"] || [operation isEqual:@"assert_focused"]) {
