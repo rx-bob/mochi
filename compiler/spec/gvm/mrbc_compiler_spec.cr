@@ -38,6 +38,31 @@ RUBY
     [] of EachRowTemplate,
     [EachRowScope.new("item", "index"), EachRowScope.new("child", "ci")]
   )
+  row_conditional = EachRowConditional.new(
+    2,
+    ["item[:active]"] of String?,
+    [
+      EachRowFragment.new(
+        10,
+        "<span>On</span>",
+        [] of EachRowBindingDescriptor,
+        [] of EachRowEventDescriptor,
+        [] of EachRowTemplate,
+        [] of EachRowScope,
+        TemplateSourceSpan.new("lib/my_counter.rb", 21, 5, 21, 13, 8)
+      ),
+      EachRowFragment.new(
+        11,
+        "<span>Off</span>",
+        [] of EachRowBindingDescriptor,
+        [] of EachRowEventDescriptor,
+        [] of EachRowTemplate,
+        [] of EachRowScope,
+        TemplateSourceSpan.new("lib/my_counter.rb", 22, 5, 22, 14, 9)
+      ),
+    ],
+    TemplateSourceSpan.new("lib/my_counter.rb", 20, 3, 20, 16, 13)
+  )
   each_row = EachRowTemplate.new(
     0,
     "@items",
@@ -53,7 +78,8 @@ RUBY
     [child_row],
     [EachRowScope.new("item", "index")],
     %Q{item[:id]},
-    TemplateSourceSpan.new("lib/my_counter.rb", 20, 7, 20, 13, 6)
+    TemplateSourceSpan.new("lib/my_counter.rb", 20, 7, 20, 13, 6),
+    conditionals: [row_conditional]
   )
   bindings = [
     BindingDescriptor.new(
@@ -437,7 +463,39 @@ describe MrbcCompiler do
       ).as_h
       coverage = test_descriptor["coverage"].as_h
       coverage["schema_version"].as_i.should eq(1)
-      coverage["units"].as_a.should be_empty
+      units = coverage["units"].as_a
+      expected = MochiCoverage.build(component.manifest)
+      units.map { |unit| unit.as_h["id"].as_s }.should eq(expected.map(&.id))
+      units.size.should eq(8)
+
+      by_kind = units.group_by { |unit| unit.as_h["kind"].as_s }
+      by_kind[MochiCoverage::MOUNT].size.should eq(1)
+
+      handler = by_kind[MochiCoverage::HANDLER].first.as_h
+      handler["method"].as_s.should eq("increment")
+      handler["source"].as_h["file"].as_s.should eq("lib/my_counter.rb")
+
+      emit = by_kind[MochiCoverage::EMIT].first.as_h
+      emit["event"].as_s.should eq("select")
+      emit["source"].as_h["line"].as_i.should eq(10)
+
+      branch = by_kind[MochiCoverage::BRANCH].first.as_h
+      branch["binding_id"].as_i.should eq(1)
+      branch["branch_index"].as_i.should eq(0)
+
+      by_kind[MochiCoverage::ROW].map { |unit| unit.as_h["block_id"].as_i }.sort.should eq([0, 1])
+      row_branches = by_kind[MochiCoverage::ROW_BRANCH]
+      row_branches.size.should eq(2)
+      first_row_branch = row_branches.find { |unit| unit.as_h["branch_index"].as_i == 0 }.not_nil!.as_h
+      first_row_branch["block_id"].as_i.should eq(0)
+      first_row_branch["conditional_id"].as_i.should eq(2)
+      first_row_branch["source"].as_h["line"].as_i.should eq(21)
+
+      units.each do |unit|
+        source = unit.as_h["source"].as_h
+        source["file"].as_s.should eq("lib/my_counter.rb")
+        source["line"].as_i.should be > 0
+      end
 
       test_descriptor.delete("coverage")
       test_descriptor.should eq(production_descriptor)

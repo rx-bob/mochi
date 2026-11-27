@@ -824,15 +824,42 @@ class MrbcCompiler
   # Test-build inventory lives in the descriptor so the runner can read every
   # unit without mounting a component. Ordinary builds omit the key entirely.
   private def write_coverage(json : JSON::Builder, manifest : ComponentManifest) : Nil
-    MochiCoverage.validate!(manifest)
+    units = MochiCoverage.build(manifest)
     json.field "coverage" do
       json.object do
         json.field "schema_version", COVERAGE_SCHEMA_VERSION
         json.field "units" do
           json.array do
+            units.each { |unit| write_coverage_unit(json, unit) }
           end
         end
       end
+    end
+  end
+
+  private def write_coverage_unit(json : JSON::Builder, unit : CoverageUnit) : Nil
+    json.object do
+      json.field "id", unit.id
+      json.field "kind", unit.kind
+      if method = unit.method_name
+        json.field "method", method
+      end
+      if event = unit.event_name
+        json.field "event", event
+      end
+      if binding_id = unit.binding_id
+        json.field "binding_id", binding_id
+      end
+      if branch_index = unit.branch_index
+        json.field "branch_index", branch_index
+      end
+      if block_id = unit.block_id
+        json.field "block_id", block_id
+      end
+      if conditional_id = unit.conditional_id
+        json.field "conditional_id", conditional_id
+      end
+      write_span(json, unit.source)
     end
   end
 

@@ -81,13 +81,6 @@ module MochiCoverage
     units
   end
 
-  # Build-path guard for duplicate IDs. Descriptor emission serializes the
-  # same units when coverage mode is on.
-  def self.validate!(manifest : ComponentManifest) : Nil
-    build(manifest)
-    nil
-  end
-
   private def self.handler_units(manifest : ComponentManifest, component_span : TemplateSourceSpan) : Array(CoverageUnit)
     sources = {} of String => TemplateSourceSpan
     manifest.all_events.each do |event|
