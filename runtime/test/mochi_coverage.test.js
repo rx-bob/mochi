@@ -9,6 +9,7 @@ const {
   markMountDirectness,
   resolveCoverage,
   resolveAssertions,
+  buildCoverageReport,
   joinKey,
   CoverageInventoryError,
 } = require("../../e2e/mochi_coverage.cjs");
@@ -509,6 +510,197 @@ test("assertion resolver dedupes unknown components and missing owners", () => {
       assert.deepEqual(result.warnings, [
         "coverage: assertion has no component owner",
         "coverage: unknown assertion component 'Ghost'",
+      ]);
+    },
+  );
+});
+
+test("report aggregates overlapping engines against the inventory denominator", () => {
+  withBundle(
+    [
+      {
+        tag: "parent-root",
+        className: "ParentRoot",
+        package: "component:parent-root",
+        units: [
+          unit("component:ParentRoot#mount", "mount"),
+          unit("component:ParentRoot#handler:next", "handler", { method: "next" }, 4),
+        ],
+      },
+      {
+        tag: "child-badge",
+        className: "ChildBadge",
+        package: "component:child-badge",
+        units: [unit("component:ChildBadge#mount", "mount")],
+      },
+      {
+        tag: "never-mounted",
+        className: "NeverMounted",
+        package: "component:never-mounted",
+        units: [unit("component:NeverMounted#mount", "mount")],
+      },
+    ],
+    {},
+    (root) => {
+      const inventory = buildInventory(root);
+      const report = buildCoverageReport(inventory, {
+        records: [{
+          engine: "chromium",
+          test: { name: "shared", file: "suite_test.rb", line: 10 },
+          status: "passed",
+          duration_ms: 20,
+          coverage: {
+            events: [
+              { kind: "mount", component: "ParentRoot", tag: "parent-root", direct: true },
+              { kind: "handler", component: "ParentRoot", method: "next" },
+            ],
+            assertions: { components: ["ChildBadge"], unattributed: 1, suite_only: 1 },
+            packages: [{ id: "ruby:lib/mochi_format.rb", kind: "ruby" }],
+            truncated: false,
+          },
+        }, {
+          engine: "chromium",
+          test: { name: "failing", file: "suite_test.rb", line: 30 },
+          status: "failed",
+          duration_ms: 5,
+          coverage: {
+            events: [
+              { kind: "mount", component: "ParentRoot", tag: "parent-root", direct: true },
+            ],
+            assertions: null,
+            packages: [],
+            truncated: false,
+          },
+        }, {
+          engine: "firefox",
+          test: { name: "shared", file: "suite_test.rb", line: 10 },
+          status: "passed",
+          duration_ms: 25,
+          coverage: {
+            events: [
+              { kind: "mount", component: "ParentRoot", tag: "parent-root", direct: true },
+              { kind: "mount", component: "ChildBadge", tag: "child-badge", direct: false },
+            ],
+            assertions: { components: ["ChildBadge"], unattributed: 0, suite_only: 0 },
+            packages: [],
+            truncated: false,
+          },
+        }],
+      });
+
+      assert.deepEqual(report.union.tests, { passed: 1, failed: 1 });
+      assert.equal(report.union.duration_ms, 50);
+      assert.deepEqual(report.union.exercised, {
+        units: 3,
+        total: 4,
+        percent: 75,
+        ids: [
+          "component:ChildBadge#mount",
+          "component:ParentRoot#handler:next",
+          "component:ParentRoot#mount",
+        ],
+      });
+      assert.deepEqual(report.union.asserted, {
+        units: 1,
+        total: 4,
+        percent: 25,
+        ids: ["component:ChildBadge#mount"],
+      });
+      assert.deepEqual(report.union.direct_mounts, ["ParentRoot"]);
+      assert.deepEqual(report.union.indirect_mounts, ["ChildBadge"]);
+
+      assert.deepEqual(report.engines.map((engine) => engine.engine), ["chromium", "firefox"]);
+      const chromium = report.engines[0];
+      assert.deepEqual(chromium.tests, { passed: 1, failed: 1 });
+      assert.equal(chromium.duration_ms, 25);
+      assert.deepEqual(chromium.exercised, {
+        units: 2,
+        total: 4,
+        percent: 50,
+        ids: ["component:ParentRoot#handler:next", "component:ParentRoot#mount"],
+      });
+      assert.deepEqual(chromium.asserted.ids, ["component:ChildBadge#mount"]);
+      const firefox = report.engines[1];
+      assert.deepEqual(firefox.tests, { passed: 1, failed: 0 });
+      assert.equal(firefox.exercised.units, 2);
+      assert.deepEqual(firefox.asserted.ids, ["component:ChildBadge#mount"]);
+
+      assert.deepEqual(report.tests.map((test) => [test.name, test.status]), [
+        ["shared", "passed"],
+        ["failing", "failed"],
+      ]);
+      assert.deepEqual(report.inventory.components, [
+        {
+          component: "ChildBadge",
+          tag: "child-badge",
+          units: 1,
+          counts: {
+            mount: 1, handler: 0, emit: 0, branch: 0, row: 0, row_branch: 0, total: 1,
+          },
+          exercised: 1,
+          asserted: 1,
+        },
+        {
+          component: "NeverMounted",
+          tag: "never-mounted",
+          units: 1,
+          counts: {
+            mount: 1, handler: 0, emit: 0, branch: 0, row: 0, row_branch: 0, total: 1,
+          },
+          exercised: 0,
+          asserted: 0,
+        },
+        {
+          component: "ParentRoot",
+          tag: "parent-root",
+          units: 2,
+          counts: {
+            mount: 1, handler: 1, emit: 0, branch: 0, row: 0, row_branch: 0, total: 2,
+          },
+          exercised: 2,
+          asserted: 0,
+        },
+      ]);
+      assert.deepEqual(report.packages, [{ id: "ruby:lib/mochi_format.rb", kind: "ruby" }]);
+      assert.equal(report.partial_run, false);
+    },
+  );
+});
+
+test("report preserves partial runs and failed tests through serialization", () => {
+  withBundle(
+    [{
+      tag: "parent-root",
+      className: "ParentRoot",
+      package: "component:parent-root",
+      units: [unit("component:ParentRoot#mount", "mount")],
+    }],
+    {},
+    (root) => {
+      const inventory = buildInventory(root);
+      const report = buildCoverageReport(inventory, {
+        partial_run: true,
+        records: [{
+          engine: "webkit",
+          test: { name: "broken", file: "focused_test.rb", line: 7 },
+          status: "failed",
+          duration_ms: 9,
+          coverage: {
+            events: [{ kind: "mount", component: "ParentRoot", tag: "parent-root", direct: true }],
+            assertions: { components: [], unattributed: 0, suite_only: 0 },
+            packages: [],
+            truncated: false,
+          },
+        }],
+      });
+      const serialized = JSON.parse(JSON.stringify(report));
+
+      assert.equal(serialized.partial_run, true);
+      assert.deepEqual(serialized.union.tests, { passed: 0, failed: 1 });
+      assert.equal(serialized.tests[0].status, "failed");
+      assert.equal(serialized.tests[0].engines[0].status, "failed");
+      assert.deepEqual(serialized.tests[0].engines[0].exercised.ids, [
+        "component:ParentRoot#mount",
       ]);
     },
   );

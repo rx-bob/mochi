@@ -492,6 +492,206 @@ function resolveAssertions(inventory, assertions) {
   };
 }
 
+function buildCoverageReport(inventory, run) {
+  requireResolvedInventory(inventory);
+  const input = run && typeof run === "object" && !Array.isArray(run) ? run : {};
+  const records = Array.isArray(input.records) ? input.records : [];
+  const total = inventory.totals.units;
+  const tests = new Map();
+  const engines = new Map();
+  const union = newAggregate();
+  const reportWarnings = new Set();
+  const reportPackages = new Map();
+
+  for (let index = 0; index < records.length; index += 1) {
+    const record = records[index];
+    if (!record || typeof record !== "object" || Array.isArray(record)) {
+      reportWarnings.add(`coverage: skipped invalid test record ${index}`);
+      continue;
+    }
+    const engine = typeof record.engine === "string" ? record.engine.trim() : "";
+    if (!engine) {
+      reportWarnings.add(`coverage: skipped test record ${index} without an engine`);
+      continue;
+    }
+
+    const source = record.test && typeof record.test === "object" && !Array.isArray(record.test)
+      ? record.test
+      : record;
+    const name = typeof source.name === "string" ? source.name : "";
+    const file = typeof source.file === "string"
+      ? source.file
+      : (typeof source.ruby_file === "string" ? source.ruby_file : "");
+    const line = Number.isInteger(source.line) && source.line > 0 ? source.line : 0;
+    const key = `${file}\0${line}\0${name}`;
+    let test = tests.get(key);
+    if (!test) {
+      test = { name, file, line, engines: [] };
+      tests.set(key, test);
+    }
+
+    const coverage = record.coverage && typeof record.coverage === "object" && !Array.isArray(record.coverage)
+      ? record.coverage
+      : null;
+    const events = coverage ? coverage.events : [];
+    const assertions = coverage ? coverage.assertions : null;
+    const resolved = resolveCoverage(inventory, events);
+    const asserted = resolveAssertions(inventory, assertions);
+    const exercisedIds = flattenResolved(resolved.exercised);
+    const assertedIds = flattenResolved(asserted.asserted);
+    const warnings = new Set([...resolved.warnings, ...asserted.warnings]);
+    if (coverage && typeof coverage.warning === "string" && coverage.warning) {
+      warnings.add(coverage.warning);
+    }
+    if (!coverage) warnings.add("coverage: no coverage data for this test");
+    const packages = reportPackagesFrom(coverage ? coverage.packages : []);
+    const status = record.status === "passed" ? "passed" : "failed";
+    const duration = nonNegativeInteger(record.duration_ms);
+
+    test.engines.push({
+      engine,
+      status,
+      duration_ms: duration,
+      exercised: coverageTally(exercisedIds, total),
+      asserted: coverageTally(assertedIds, total),
+      direct_mounts: resolved.direct_mounts.slice(),
+      indirect_mounts: resolved.indirect_mounts.slice(),
+      packages,
+      truncated: !!(coverage && coverage.truncated === true),
+      warnings: [...warnings].sort(compareText),
+      unknown: {
+        coverage: resolved.unknown,
+        assertions: asserted.unknown,
+      },
+    });
+
+    addAggregate(union, status, duration, exercisedIds, assertedIds, resolved);
+    let engineAggregate = engines.get(engine);
+    if (!engineAggregate) {
+      engineAggregate = newAggregate();
+      engines.set(engine, engineAggregate);
+    }
+    addAggregate(engineAggregate, status, duration, exercisedIds, assertedIds, resolved);
+    for (const warning of warnings) reportWarnings.add(warning);
+    for (const activity of packages) reportPackages.set(activity.id, activity);
+  }
+
+  const componentExercised = new Map();
+  const componentAsserted = new Map();
+  for (const id of union.exercised) {
+    const unit = inventory.byId[id];
+    if (unit) componentExercised.set(unit.component, (componentExercised.get(unit.component) || 0) + 1);
+  }
+  for (const id of union.asserted) {
+    const unit = inventory.byId[id];
+    if (unit) componentAsserted.set(unit.component, (componentAsserted.get(unit.component) || 0) + 1);
+  }
+
+  const orderedTests = [...tests.values()].sort((left, right) => {
+    return compareText(left.file, right.file) ||
+      left.line - right.line ||
+      compareText(left.name, right.name);
+  }).map((test) => ({
+    ...test,
+    status: test.engines.some((engine) => engine.status === "failed") ? "failed" : "passed",
+    engines: test.engines.slice().sort((left, right) => compareText(left.engine, right.engine)),
+  }));
+
+  const orderedEngines = [...engines.entries()].sort((left, right) => compareText(left[0], right[0]))
+    .map(([engine, aggregate]) => ({
+      engine,
+      tests: { ...aggregate.tests },
+      duration_ms: aggregate.duration_ms,
+      exercised: coverageTally(aggregate.exercised, total),
+      asserted: coverageTally(aggregate.asserted, total),
+      direct_mounts: [...aggregate.direct].sort(compareText),
+      indirect_mounts: [...aggregate.indirect].sort(compareText),
+    }));
+
+  return {
+    partial_run: input.partial_run === true,
+    engines: orderedEngines,
+    union: {
+      tests: {
+        passed: orderedTests.filter((test) => test.status === "passed").length,
+        failed: orderedTests.filter((test) => test.status === "failed").length,
+      },
+      duration_ms: union.duration_ms,
+      exercised: coverageTally(union.exercised, total),
+      asserted: coverageTally(union.asserted, total),
+      direct_mounts: [...union.direct].sort(compareText),
+      indirect_mounts: [...union.indirect].sort(compareText),
+    },
+    inventory: {
+      units: total,
+      counts: { ...inventory.totals.counts },
+      components: inventory.components.map((component) => ({
+        component: component.className,
+        tag: component.tag,
+        units: component.total,
+        counts: { ...component.counts },
+        exercised: componentExercised.get(component.className) || 0,
+        asserted: componentAsserted.get(component.className) || 0,
+      })),
+    },
+    tests: orderedTests,
+    packages: [...reportPackages.values()].sort((left, right) => compareText(left.id, right.id)),
+    warnings: [...reportWarnings].sort(compareText),
+  };
+}
+
+function newAggregate() {
+  return {
+    exercised: new Set(),
+    asserted: new Set(),
+    direct: new Set(),
+    indirect: new Set(),
+    tests: { passed: 0, failed: 0 },
+    duration_ms: 0,
+  };
+}
+
+function addAggregate(aggregate, status, duration, exercisedIds, assertedIds, resolved) {
+  aggregate.tests[status] += 1;
+  aggregate.duration_ms += duration;
+  for (const id of exercisedIds) aggregate.exercised.add(id);
+  for (const id of assertedIds) aggregate.asserted.add(id);
+  for (const component of resolved.direct_mounts) aggregate.direct.add(component);
+  for (const component of resolved.indirect_mounts) aggregate.indirect.add(component);
+}
+
+function flattenResolved(groups) {
+  const ids = new Set();
+  for (const values of Object.values(groups)) {
+    for (const id of values) ids.add(id);
+  }
+  return [...ids].sort(compareText);
+}
+
+function coverageTally(ids, total) {
+  const units = ids.size || ids.length || 0;
+  return {
+    units,
+    total,
+    percent: total === 0 ? 0 : Math.round((units * 100) / total),
+    ids: [...ids].sort(compareText),
+  };
+}
+
+function reportPackagesFrom(value) {
+  const packages = new Map();
+  if (!Array.isArray(value)) return [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    if (typeof entry.id !== "string" || entry.id.length === 0) continue;
+    packages.set(entry.id, {
+      id: entry.id,
+      kind: typeof entry.kind === "string" && entry.kind ? entry.kind : "unknown",
+    });
+  }
+  return [...packages.values()].sort((left, right) => compareText(left.id, right.id));
+}
+
 function nonNegativeInteger(value) {
   return Number.isInteger(value) && value >= 0 ? value : 0;
 }
@@ -580,6 +780,7 @@ module.exports = {
   markMountDirectness,
   resolveCoverage,
   resolveAssertions,
+  buildCoverageReport,
   joinKey,
   emptyCounts,
   CoverageInventoryError,
