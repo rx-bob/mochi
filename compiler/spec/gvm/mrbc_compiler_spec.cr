@@ -450,6 +450,50 @@ describe MrbcCompiler do
     end
   end
 
+  it "fails a coverage build on duplicate coverage IDs" do
+    dir = File.join(Dir.tempdir, "mochi_mrbc_coverage_duplicate_spec_#{Random.rand(1_000_000)}")
+    Dir.mkdir_p(dir)
+
+    begin
+      mrbc = File.join(dir, "fake_mrbc")
+      wasm = File.join(dir, "source.wasm")
+      js = File.join(dir, "source.js")
+      loader = File.join(dir, "mochi-loader.js")
+      stripped_source_path = File.join(dir, "stripped.rb")
+      output = File.join(dir, "out")
+
+      write_fake_mrbc(mrbc, stripped_source_path)
+      File.write(wasm, "WASM")
+      File.write(wasm.sub(/\.wasm\z/, ".capacity.json"), CapacityConfig.default.profile_json)
+      File.write(js, "JS")
+      File.write(loader, "LOADER")
+
+      component = build_mrbc_fixture(dir)
+      component.manifest.emits << ComponentEventDescriptor.new(
+        "select",
+        [] of EventPayloadDescriptor,
+        "lib/my_counter.rb",
+        12
+      )
+      compiler = MrbcCompiler.new(
+        mrbc_path: mrbc,
+        wasm_source: wasm,
+        loader_source: loader,
+        coverage: true
+      )
+
+      error = expect_raises(DuplicateCoverageUnitError) do
+        compiler.compile_graph([component], output, [] of PreludeSource)
+      end
+      message = error.message.to_s
+      message.should contain("MyCounter")
+      message.should contain("component:MyCounter#emit:select")
+      message.should contain("lib/my_counter.rb:12:1")
+    ensure
+      FileUtils.rm_rf(dir)
+    end
+  end
+
   it "omits unused Ruby packages and optional capabilities from the manifest" do
     dir = File.join(Dir.tempdir, "mochi_mrbc_package_spec_#{Random.rand(1_000_000)}")
     Dir.mkdir_p(dir)

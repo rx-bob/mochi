@@ -12,6 +12,7 @@ require "./rite_verifier"
 require "./rite_debug_info"
 require "./capacity_config"
 require "./capacity_artifact_builder"
+require "./coverage_model"
 
 class MrbcCompiler
   RITE_HEADER     = "RITE0400\u0000\u0000"
@@ -817,12 +818,13 @@ class MrbcCompiler
 
     write_bindings(json, manifest.bindings)
     write_events(json, manifest.events)
-    write_coverage(json) if coverage
+    write_coverage(json, manifest) if coverage
   end
 
   # Test-build inventory lives in the descriptor so the runner can read every
   # unit without mounting a component. Ordinary builds omit the key entirely.
-  private def write_coverage(json : JSON::Builder) : Nil
+  private def write_coverage(json : JSON::Builder, manifest : ComponentManifest) : Nil
+    MochiCoverage.validate!(manifest)
     json.field "coverage" do
       json.object do
         json.field "schema_version", COVERAGE_SCHEMA_VERSION

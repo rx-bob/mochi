@@ -292,7 +292,8 @@ class ComponentGenerator
           event.args,
           component: event.component,
           modifiers: event.modifiers,
-          actions: event.actions
+          actions: event.actions,
+          span: event.span
         )
       end
 
@@ -380,7 +381,8 @@ class ComponentGenerator
             method_name,
             args,
             component: true,
-            modifiers: call.modifiers
+            modifiers: call.modifiers,
+            span: call.span
           )
           args.each { |arg| add_event_expression_binding(path, arg, bindings) }
         end
@@ -395,7 +397,7 @@ class ComponentGenerator
           additions << {"data-mochi-modifiers-#{event_name}", call.modifiers.join(",")} unless call.modifiers.empty?
           removals << name
           args = event_args(attrs, event_name)
-          events << EventDescriptor.new(path, event_name, method_name, args, modifiers: call.modifiers)
+          events << EventDescriptor.new(path, event_name, method_name, args, modifiers: call.modifiers, span: call.span)
           args.each { |arg| add_event_expression_binding(path, arg, bindings) } unless bound_events.includes?(event_name)
         end
       elsif value.includes?("{")
@@ -482,7 +484,7 @@ class ComponentGenerator
     setter_sym = "__mochi_set_#{expression.source[1..].gsub(/[^a-zA-Z0-9_]/, "_")}"
     event_name = BoundProperty.event(attr_name, tag)
     bindings << new_expression_binding(path, "prop", attr_name, value, expression, setter_sym: setter_sym)
-    events << EventDescriptor.new(path, event_name, setter_sym)
+    events << EventDescriptor.new(path, event_name, setter_sym, span: expression.span)
     additions << {"data-mochi-#{event_name}", setter_sym}
   end
 
@@ -503,10 +505,14 @@ class ComponentGenerator
       @next_action_id += 1
       events.reject! { |event| group.includes?(event) }
       modifiers = calls.flat_map(&.modifiers).uniq
-      events << EventDescriptor.new(path, name, method, modifiers: modifiers, actions: actions)
+      events << EventDescriptor.new(path, name, method, modifiers: modifiers, actions: actions, span: earliest_span(calls))
       additions << {"data-mochi-#{name}", method}
       removals << "data-mochi-args-#{name}"
     end
+  end
+
+  private def earliest_span(events : Array(EventDescriptor)) : TemplateSourceSpan?
+    events.compact_map(&.span).min_by? { |span| [span.line, span.column] }
   end
 
   # Event expressions such as `@query` need their value available to the

@@ -79,6 +79,9 @@ struct EventDescriptor
   # branch and list-row nodes behave exactly like top-level nodes.
   property modifiers : Array(String)
   property actions : Array(EventAction)
+  # Source location of the template attribute that binds this handler. Kept in
+  # memory for coverage units and never serialized into production descriptors.
+  property span : TemplateSourceSpan?
 
   def initialize(
     @path : Array(Int32),
@@ -88,6 +91,7 @@ struct EventDescriptor
     @component : Bool = false,
     @modifiers : Array(String) = [] of String,
     @actions : Array(EventAction) = [] of EventAction,
+    @span : TemplateSourceSpan? = nil,
   )
   end
 
