@@ -591,6 +591,9 @@ async function setup(components, options) {
     return { ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer };
   };
 
+  if (options.coverage === true) global.__MOCHI_COVERAGE__ = true;
+  else delete global.__MOCHI_COVERAGE__;
+
   delete require.cache[require.resolve(LOADER_PATH)];
   const loader = require(LOADER_PATH);
   const module = fakeModule(log, options.runtimeCapacityProfile);
@@ -602,6 +605,85 @@ async function setup(components, options) {
   await loader.boot(options.manifestUrl || "mochi-manifest.json");
   return { dom, loader, module, log };
 }
+
+test("coverage stays disabled unless the page opts in", async () => {
+  const { loader } = await setup([COMPONENT]);
+
+  assert.equal(loader.coverageEnabled, false);
+  assert.deepEqual(loader.takeCoverage(), {
+    enabled: false,
+    events: [],
+    packages: [],
+    truncated: false,
+  });
+  assert.equal(Object.keys(loader).includes("__recordCoverage"), false);
+
+  loader.__recordCoverage("mount", "MyCounter", "my-counter");
+  assert.deepEqual(loader.takeCoverage(), {
+    enabled: false,
+    events: [],
+    packages: [],
+    truncated: false,
+  });
+});
+
+test("coverage records each join identity once per drain", async () => {
+  const { loader } = await setup([COMPONENT], { coverage: true });
+
+  assert.equal(loader.coverageEnabled, true);
+  loader.__recordCoverage("mount", "MyCounter", "my-counter");
+  loader.__recordCoverage("mount", "MyCounter", "my-counter");
+  loader.__recordCoverage("handler", "MyCounter", "increment");
+  loader.__recordCoverage("handler", "MyCounter", "increment");
+  loader.__recordCoverage("emit", "MyCounter", "select");
+  loader.__recordCoverage("emit", "MyCounter", "select");
+  loader.__recordCoverage("branch", "MyCounter", 7, 0);
+  loader.__recordCoverage("branch", "MyCounter", 7, 0);
+  loader.__recordCoverage("row", "MyCounter", 3);
+  loader.__recordCoverage("row", "MyCounter", 3);
+  loader.__recordCoverage("row_branch", "MyCounter", 3, 2, 1);
+  loader.__recordCoverage("row_branch", "MyCounter", 3, 2, 1);
+
+  const first = loader.takeCoverage();
+  assert.equal(first.enabled, true);
+  assert.equal(first.truncated, false);
+  assert.deepEqual(first.packages, []);
+  assert.deepEqual(first.events, [
+    { kind: "mount", component: "MyCounter", tag: "my-counter" },
+    { kind: "handler", component: "MyCounter", method: "increment" },
+    { kind: "emit", component: "MyCounter", event: "select" },
+    { kind: "branch", component: "MyCounter", binding_id: 7, branch_index: 0 },
+    { kind: "row", component: "MyCounter", block_id: 3 },
+    {
+      kind: "row_branch",
+      component: "MyCounter",
+      block_id: 3,
+      conditional_id: 2,
+      branch_index: 1,
+    },
+  ]);
+
+  assert.deepEqual(loader.takeCoverage().events, []);
+
+  loader.__recordCoverage("handler", "MyCounter", "increment");
+  assert.deepEqual(loader.takeCoverage().events, [
+    { kind: "handler", component: "MyCounter", method: "increment" },
+  ]);
+});
+
+test("coverage caps events and reports truncation", async () => {
+  const { loader } = await setup([COMPONENT], { coverage: true });
+
+  for (let index = 0; index < 20001; index += 1) {
+    loader.__recordCoverage("handler", "MyCounter", `method_${index}`);
+  }
+  const coverage = loader.takeCoverage();
+  assert.equal(coverage.enabled, true);
+  assert.equal(coverage.events.length, 20000);
+  assert.equal(coverage.events[0].method, "method_0");
+  assert.equal(coverage.events[19999].method, "method_19999");
+  assert.equal(coverage.truncated, true);
+});
 
 test("boot rejects a runtime whose compiled capacity profile differs from the manifest", async () => {
   await assert.rejects(

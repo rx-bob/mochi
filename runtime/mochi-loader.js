@@ -32,6 +32,7 @@
     "host_event_queue_entries",
     "host_event_queue_bytes"
   ];
+  var COVERAGE_EVENT_LIMIT = 20000;
 
   // Custom element reactions for a same-task DOM move run before queued
   // microtasks, so deferring disposal one microtask distinguishes a renderer
@@ -71,6 +72,7 @@
     globalEventQueue: [],
     globalEventQueueBytes: 0,
     globalEventQueueDraining: false,
+    coverage: null,
     activeGlobalEventDelivery: null,
     activeActionContext: null,
     activePointerDispatch: null,
@@ -5890,6 +5892,9 @@
     var manifestUrl = absoluteUrl(url || DEFAULT_MANIFEST, global.document.baseURI);
     if (state.manifestUrl === manifestUrl && state.manifest) return state.manifest;
 
+    state.coverage = global.__MOCHI_COVERAGE__ === true
+      ? { events: [], seen: new Set(), packages: new Set(), truncated: false }
+      : null;
     state.reportedPackageErrors.clear();
     removeCapacityRecoveryBanner();
 
@@ -5956,19 +5961,104 @@
     };
   }
 
+  function coverageKey(kind, component, first, second, third) {
+    var prefix = kind + "\u0000" + component;
+    switch (kind) {
+      case "mount":
+        return prefix;
+      case "handler":
+      case "emit":
+        return prefix + "\u0000" + first;
+      case "branch":
+        return prefix + "\u0000" + first + "\u0000" + second;
+      case "row":
+        return prefix + "\u0000" + first;
+      case "row_branch":
+        return prefix + "\u0000" + first + "\u0000" + second + "\u0000" + third;
+      default:
+        return null;
+    }
+  }
+
+  function coverageEvent(kind, component, first, second, third) {
+    switch (kind) {
+      case "mount":
+        return { kind: kind, component: component, tag: first };
+      case "handler":
+        return { kind: kind, component: component, method: first };
+      case "emit":
+        return { kind: kind, component: component, event: first };
+      case "branch":
+        return { kind: kind, component: component, binding_id: first, branch_index: second };
+      case "row":
+        return { kind: kind, component: component, block_id: first };
+      case "row_branch":
+        return {
+          kind: kind,
+          component: component,
+          block_id: first,
+          conditional_id: second,
+          branch_index: third
+        };
+      default:
+        return null;
+    }
+  }
+
+  function recordCoverage(kind, component, first, second, third) {
+    var coverage = state.coverage;
+    if (!coverage) return;
+    var key = coverageKey(kind, component, first, second, third);
+    if (!key || coverage.seen.has(key)) return;
+    if (coverage.events.length >= COVERAGE_EVENT_LIMIT) {
+      coverage.truncated = true;
+      return;
+    }
+    var event = coverageEvent(kind, component, first, second, third);
+    if (!event) return;
+    coverage.seen.add(key);
+    coverage.events.push(event);
+  }
+
+  function takeCoverage() {
+    var coverage = state.coverage;
+    if (!coverage) {
+      return { enabled: false, events: [], packages: [], truncated: false };
+    }
+    var events = coverage.events;
+    coverage.events = [];
+    coverage.seen.clear();
+    return {
+      enabled: true,
+      events: events,
+      packages: Array.from(coverage.packages).sort(),
+      truncated: coverage.truncated
+    };
+  }
+
   var loader = {
     boot: boot,
     moduleFactory: null,
     hostModuleFactory: null,
     applyPatches: applyPatches,
     debugStats: debugStats,
+    takeCoverage: takeCoverage,
     onError: null,
     get manifest() { return state.manifest; },
-    get components() { return state.manifest ? state.manifest.components : []; }
+    get components() { return state.manifest ? state.manifest.components : []; },
+    get coverageEnabled() { return state.coverage !== null; }
   };
 
   global.MochiLoader = loader;
-  if (typeof module === "object" && module.exports) module.exports = loader;
+  if (typeof module === "object" && module.exports) {
+    // Node-only seam for sink tests; browser activity records through hooks.
+    Object.defineProperty(loader, "__recordCoverage", {
+      value: recordCoverage,
+      enumerable: false,
+      configurable: true
+    });
+    module.exports = loader;
+  }
 
   if (global.document && global.document.currentScript) {
     var script = global.document.currentScript;
