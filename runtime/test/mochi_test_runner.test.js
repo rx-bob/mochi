@@ -1,5 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -113,6 +114,27 @@ test("runner labels setup failures and closes the page even before navigation", 
     name: "setup", ruby_file: "scenario_test.rb", line: 6, steps: [],
   }), /scenario_test\.rb:6: controlled setup failure/);
   assert.equal(closed, true);
+});
+
+test("runner fails before launching browsers when coverage inventory is missing", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mochi-runner-no-inventory-"));
+  try {
+    const plan = path.join(root, "test-plan.json");
+    fs.writeFileSync(plan, JSON.stringify({ tests: [] }));
+    const result = spawnSync(process.execPath, [
+      path.join(__dirname, "../../e2e/mochi_test_runner.cjs"),
+      root,
+      plan,
+      "chromium",
+    ], { encoding: "utf8" });
+
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /coverage inventory/);
+    assert.match(result.stderr, /mochi-manifest\.json/);
+    assert.match(result.stderr, /rebuild the test bundle with coverage enabled/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 function coveragePage({ coverage = null, drainError = null } = {}) {

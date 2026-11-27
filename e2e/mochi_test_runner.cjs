@@ -4,7 +4,7 @@ const path = require("node:path");
 const { performance } = require("node:perf_hooks");
 const playwright = require("playwright");
 // The compiler writes this helper beside the runner in the test workspace.
-require("./mochi_coverage.cjs");
+const coverageHelper = require("./mochi_coverage.cjs");
 
 const contentTypes = {
   ".html": "text/html; charset=utf-8",
@@ -768,6 +768,19 @@ async function main() {
   }
   const coverageEnabled = coverageOption !== "no-coverage";
   const plan = JSON.parse(fs.readFileSync(planPath, "utf8"));
+  if (coverageEnabled) {
+    try {
+      coverageHelper.buildInventory(bundleDir);
+    } catch (error) {
+      const message = error.message || String(error);
+      console.error(message);
+      if (!message.includes("rebuild the test bundle with coverage enabled")) {
+        console.error("mochi test: rebuild the test bundle with coverage enabled");
+      }
+      process.exitCode = Number.isInteger(error.exitCode) ? error.exitCode : 2;
+      return;
+    }
+  }
   const server = http.createServer((request, response) => {
     const pathname = decodeURIComponent((request.url || "/").split("?")[0]);
     const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");

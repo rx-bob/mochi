@@ -319,6 +319,123 @@ function requireIdentityInteger(identity, field) {
   return identity[field];
 }
 
+function resolveCoverage(inventory, events) {
+  if (!inventory || typeof inventory !== "object" || Array.isArray(inventory) ||
+      !inventory.byJoin || typeof inventory.byJoin !== "object" || Array.isArray(inventory.byJoin) ||
+      !inventory.byComponent || typeof inventory.byComponent !== "object" ||
+      Array.isArray(inventory.byComponent) || Object.keys(inventory.byComponent).length === 0) {
+    throw new CoverageInventoryError(
+      "mochi test: coverage inventory is missing; rebuild the test bundle with coverage enabled",
+    );
+  }
+  if (!Array.isArray(events)) {
+    return {
+      exercised: Object.create(null),
+      unknown: [],
+      warnings: ["coverage: events payload was not an array"],
+    };
+  }
+
+  const exercised = Object.create(null);
+  const seenIds = new Set();
+  const unknown = [];
+  const warnings = [];
+  const seenUnknown = new Set();
+
+  const recordUnknown = (event, reason, dedupeKey) => {
+    const identity = describeCoverageIdentity(event);
+    const key = `${dedupeKey}\0${reason}`;
+    if (seenUnknown.has(key)) return;
+    seenUnknown.add(key);
+    const entry = {
+      kind: event && typeof event.kind === "string" ? event.kind : "unknown",
+      component: event && typeof event.component === "string" ? event.component : "",
+      identity,
+      reason,
+    };
+    for (const field of ["method", "event", "binding_id", "block_id", "conditional_id", "branch_index"]) {
+      if (event && Object.prototype.hasOwnProperty.call(event, field)) entry[field] = event[field];
+    }
+    unknown.push(entry);
+    warnings.push(`coverage: unknown ${identity} (${reason})`);
+  };
+
+  for (let index = 0; index < events.length; index += 1) {
+    const event = events[index];
+    if (!event || typeof event !== "object" || Array.isArray(event)) {
+      recordUnknown(event, "invalid coverage event", `index:${index}`);
+      continue;
+    }
+    let key;
+    try {
+      key = joinKey(event);
+    } catch (error) {
+      recordUnknown(
+        event,
+        error.message.replace(/^mochi test: coverage inventory: /, ""),
+        `index:${index}`,
+      );
+      continue;
+    }
+    const unit = inventory.byJoin[key];
+    if (!unit) {
+      recordUnknown(event, unknownReason(inventory, event), key);
+      continue;
+    }
+    if (seenIds.has(unit.id)) continue;
+    seenIds.add(unit.id);
+    if (!exercised[unit.component]) exercised[unit.component] = [];
+    exercised[unit.component].push(unit.id);
+  }
+
+  const ordered = Object.create(null);
+  for (const component of Object.keys(exercised).sort(compareText)) {
+    exercised[component].sort(compareText);
+    ordered[component] = exercised[component];
+  }
+  unknown.sort((left, right) => {
+    return compareText(left.identity, right.identity) || compareText(left.reason, right.reason);
+  });
+  warnings.sort(compareText);
+  return { exercised: ordered, unknown, warnings };
+}
+
+function unknownReason(inventory, event) {
+  const component = typeof event.component === "string" ? event.component : "";
+  if (!component || !Object.prototype.hasOwnProperty.call(inventory.byComponent, component)) {
+    return "unknown component";
+  }
+  if (event.kind === "handler") return `unknown method '${event.method}'`;
+  if (event.kind === "emit") return `unknown event '${event.event}'`;
+  return "identity not present in inventory";
+}
+
+function describeCoverageIdentity(event) {
+  if (!event || typeof event !== "object" || Array.isArray(event)) return "coverage event";
+  const kind = typeof event.kind === "string" && event.kind ? event.kind : "unknown";
+  const component = typeof event.component === "string" && event.component ? event.component : "<missing component>";
+  const field = name => {
+    const value = event[name];
+    return value === undefined ? "?" : String(value);
+  };
+  switch (kind) {
+    case "mount":
+      return `mount ${component}`;
+    case "handler":
+      return `handler ${component}#${field("method")}`;
+    case "emit":
+      return `emit ${component}#${field("event")}`;
+    case "branch":
+      return `branch ${component} binding ${field("binding_id")} arm ${field("branch_index")}`;
+    case "row":
+      return `row ${component} block ${field("block_id")}`;
+    case "row_branch":
+      return `row_branch ${component} block ${field("block_id")} conditional ${field("conditional_id")} arm ${field("branch_index")}`;
+    default:
+      return `${kind} ${component}`;
+  }
+}
+
 function activityPackages(manifest) {
   const packages = [];
   if (!manifest.packages || typeof manifest.packages !== "object" || Array.isArray(manifest.packages)) {
@@ -364,6 +481,7 @@ function compareText(left, right) {
 
 module.exports = {
   buildInventory,
+  resolveCoverage,
   joinKey,
   emptyCounts,
   CoverageInventoryError,

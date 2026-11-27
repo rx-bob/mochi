@@ -6,6 +6,7 @@ const path = require("node:path");
 
 const {
   buildInventory,
+  resolveCoverage,
   joinKey,
   CoverageInventoryError,
 } = require("../../e2e/mochi_coverage.cjs");
@@ -159,6 +160,213 @@ test("missing coverage data fails instead of reporting zero units", () => {
       });
     },
   );
+});
+
+test("resolver joins every unit kind and dedupes repeated events", () => {
+  const units = [
+    unit("component:InspectorRoot#mount", "mount"),
+    unit("component:InspectorRoot#handler:next", "handler", { method: "next" }, 4),
+    unit("component:InspectorRoot#emit:select", "emit", { event: "select" }, 6),
+    unit("component:InspectorRoot#template:branch:2", "branch", {
+      binding_id: 7,
+      branch_index: 0,
+    }, 8),
+    unit("component:InspectorRoot#template:row:1", "row", { block_id: 0 }, 10),
+    unit("component:InspectorRoot#template:row_branch:1", "row_branch", {
+      block_id: 0,
+      conditional_id: 2,
+      branch_index: 0,
+    }, 12),
+  ];
+  withBundle(
+    [{
+      tag: "inspector-root",
+      className: "InspectorRoot",
+      package: "component:inspector-root",
+      units,
+    }],
+    {},
+    (root) => {
+      const inventory = buildInventory(root);
+      const result = resolveCoverage(inventory, [
+        { kind: "mount", component: "InspectorRoot", tag: "inspector-root" },
+        { kind: "mount", component: "InspectorRoot", tag: "inspector-root" },
+        { kind: "handler", component: "InspectorRoot", method: "next" },
+        { kind: "emit", component: "InspectorRoot", event: "select" },
+        { kind: "branch", component: "InspectorRoot", binding_id: 7, branch_index: 0 },
+        { kind: "row", component: "InspectorRoot", block_id: 0 },
+        {
+          kind: "row_branch",
+          component: "InspectorRoot",
+          block_id: 0,
+          conditional_id: 2,
+          branch_index: 0,
+        },
+      ]);
+
+      assert.deepEqual(JSON.parse(JSON.stringify(result.exercised)), {
+        InspectorRoot: [
+          "component:InspectorRoot#emit:select",
+          "component:InspectorRoot#handler:next",
+          "component:InspectorRoot#mount",
+          "component:InspectorRoot#template:branch:2",
+          "component:InspectorRoot#template:row:1",
+          "component:InspectorRoot#template:row_branch:1",
+        ],
+      });
+      assert.deepEqual(result.unknown, []);
+      assert.deepEqual(result.warnings, []);
+    },
+  );
+});
+
+test("resolver reports unknown components and methods in warnings", () => {
+  withBundle(
+    [{
+      tag: "my-counter",
+      className: "MyCounter",
+      package: "component:my-counter",
+      units: [
+        unit("component:MyCounter#mount", "mount"),
+        unit("component:MyCounter#handler:increment", "handler", { method: "increment" }, 4),
+      ],
+    }],
+    {},
+    (root) => {
+      const inventory = buildInventory(root);
+      const result = resolveCoverage(inventory, [
+        { kind: "mount", component: "Ghost" },
+        { kind: "handler", component: "MyCounter", method: "missing" },
+        { kind: "handler", component: "MyCounter", method: "missing" },
+        { kind: "mount", component: "MyCounter", tag: "my-counter" },
+      ]);
+
+      assert.deepEqual(JSON.parse(JSON.stringify(result.exercised)), {
+        MyCounter: ["component:MyCounter#mount"],
+      });
+      assert.equal(result.unknown.length, 2);
+      assert.deepEqual(result.unknown[0], {
+        kind: "handler",
+        component: "MyCounter",
+        identity: "handler MyCounter#missing",
+        reason: "unknown method 'missing'",
+        method: "missing",
+      });
+      assert.deepEqual(result.unknown[1], {
+        kind: "mount",
+        component: "Ghost",
+        identity: "mount Ghost",
+        reason: "unknown component",
+      });
+      assert.deepEqual(result.warnings, [
+        "coverage: unknown handler MyCounter#missing (unknown method 'missing')",
+        "coverage: unknown mount Ghost (unknown component)",
+      ]);
+    },
+  );
+});
+
+test("resolver orders exercised components and IDs deterministically", () => {
+  withBundle(
+    [
+      {
+        tag: "alpha",
+        className: "Alpha",
+        package: "component:alpha",
+        units: [unit("component:Alpha#mount", "mount")],
+      },
+      {
+        tag: "beta",
+        className: "Beta",
+        package: "component:beta",
+        units: [unit("component:Beta#mount", "mount")],
+      },
+    ],
+    {},
+    (root) => {
+      const inventory = buildInventory(root);
+      const alpha = { kind: "mount", component: "Alpha" };
+      const beta = { kind: "mount", component: "Beta" };
+      const forward = resolveCoverage(inventory, [alpha, beta]);
+      const reverse = resolveCoverage(inventory, [beta, alpha]);
+
+      assert.deepEqual(Object.keys(forward.exercised), ["Alpha", "Beta"]);
+      assert.deepEqual(Object.keys(reverse.exercised), ["Alpha", "Beta"]);
+      assert.equal(
+        JSON.stringify(forward.exercised),
+        JSON.stringify(reverse.exercised),
+      );
+    },
+  );
+});
+
+test("resolver keeps distinct malformed events as warnings", () => {
+  withBundle(
+    [{
+      tag: "my-counter",
+      className: "MyCounter",
+      package: "component:my-counter",
+      units: [unit("component:MyCounter#mount", "mount")],
+    }],
+    {},
+    (root) => {
+      const inventory = buildInventory(root);
+      const result = resolveCoverage(inventory, [
+        null,
+        5,
+        { kind: "bogus", component: "MyCounter" },
+      ]);
+
+      assert.deepEqual(JSON.parse(JSON.stringify(result.exercised)), {});
+      assert.equal(result.unknown.length, 3);
+      assert.equal(result.warnings.length, 3);
+      assert.equal(
+        result.unknown.filter((entry) => entry.reason === "invalid coverage event").length,
+        2,
+      );
+      assert.equal(
+        result.unknown.filter((entry) => /unknown kind 'bogus'/.test(entry.reason)).length,
+        1,
+      );
+    },
+  );
+});
+
+test("resolver reports a non-array event payload without throwing", () => {
+  withBundle(
+    [{
+      tag: "my-counter",
+      className: "MyCounter",
+      package: "component:my-counter",
+      units: [unit("component:MyCounter#mount", "mount")],
+    }],
+    {},
+    (root) => {
+      const inventory = buildInventory(root);
+      const result = resolveCoverage(inventory, "not-an-array");
+      assert.deepEqual(JSON.parse(JSON.stringify(result.exercised)), {});
+      assert.deepEqual(result.unknown, []);
+      assert.deepEqual(result.warnings, ["coverage: events payload was not an array"]);
+    },
+  );
+});
+
+test("resolver rejects a missing or empty coverage inventory", () => {
+  for (const inventory of [
+    null,
+    [],
+    { byJoin: Object.create(null), byComponent: Object.create(null) },
+    { byJoin: [], byComponent: { MyCounter: {} } },
+    { byJoin: Object.create(null), byComponent: [] },
+  ]) {
+    assert.throws(() => resolveCoverage(inventory, []), (error) => {
+      assert.ok(error instanceof CoverageInventoryError);
+      assert.equal(error.exitCode, 2);
+      assert.match(error.message, /coverage inventory is missing/);
+      assert.match(error.message, /coverage enabled/);
+      return true;
+    });
+  }
 });
 
 function unit(id, kind, fields = {}, line = 1) {
