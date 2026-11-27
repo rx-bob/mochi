@@ -5560,6 +5560,9 @@
           return;
         }
 
+        // Record before Ruby work so a handler that raises still counts.
+        recordCoverage("handler", element._mochiComponent.class_name, method);
+
         var mountToken = this._mochiMountToken;
         var dragEvent = event && (event.type === "dragstart" || event.type === "dragover" || event.type === "drop");
         var capabilities = componentCapabilities(this._mochiComponent);

@@ -785,6 +785,114 @@ test("coverage does not record a failed mount transaction", async () => {
   );
 });
 
+test("coverage records a bound handler invocation", async () => {
+  const { loader } = await setup([COMPONENT], { coverage: true });
+  const element = document.createElement("my-counter");
+  document.body.appendChild(element);
+  await element._mochiReady;
+
+  element.shadowRoot.querySelector('button[data-mochi-click="increment"]').click();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(
+    loader.takeCoverage().events.filter((event) => event.kind === "handler"),
+    [{ kind: "handler", component: "MyCounter", method: "increment" }],
+  );
+});
+
+test("coverage dedupes repeated bound handler invocations", async () => {
+  const { loader, log } = await setup([COMPONENT], { coverage: true });
+  const element = document.createElement("my-counter");
+  document.body.appendChild(element);
+  await element._mochiReady;
+
+  const button = element.shadowRoot.querySelector('button[data-mochi-click="increment"]');
+  button.click();
+  button.click();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const increment = log.symbols.get("increment");
+  assert.equal(log.dispatched.filter((entry) => entry.methodSymbol === increment).length, 2);
+  assert.deepEqual(
+    loader.takeCoverage().events.filter((event) => event.kind === "handler"),
+    [{ kind: "handler", component: "MyCounter", method: "increment" }],
+  );
+});
+
+test("coverage does not record clicks without a bound handler", async () => {
+  const { loader } = await setup([COMPONENT], { coverage: true });
+  const element = document.createElement("my-counter");
+  document.body.appendChild(element);
+  await element._mochiReady;
+
+  element.shadowRoot.querySelector("input.probe").click();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(
+    loader.takeCoverage().events.filter((event) => event.kind === "handler"),
+    [],
+  );
+});
+
+test("coverage records a handler that raises and preserves the event error", async () => {
+  const component = {
+    ...COMPONENT,
+    source: { file: "lib/counter.rb", line: 3 },
+    methods: { initialize: 8, increment: 12 },
+  };
+  const { loader, log } = await setup([component], { coverage: true });
+  const details = [];
+  document.addEventListener("mochi:error", (event) => details.push(event.detail));
+
+  const element = document.createElement("my-counter");
+  document.body.appendChild(element);
+  await element._mochiReady;
+
+  log.errorText = "MyCounter#increment: unknown method";
+  log.failDispatch.add("increment");
+  element.shadowRoot.querySelector('button[data-mochi-click="increment"]').click();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(
+    loader.takeCoverage().events.filter((event) => event.kind === "handler"),
+    [{ kind: "handler", component: "MyCounter", method: "increment" }],
+  );
+  assert.equal(details.length, 1);
+  assert.equal(details[0].phase, "event");
+  assert.equal(details[0].method, "increment");
+  assert.equal(details[0].source, "lib/counter.rb:12");
+});
+
+test("coverage records handlers that run with prevent, stop, and self modifiers", async () => {
+  const { loader } = await setup([COMPONENT], { coverage: true });
+  const element = document.createElement("my-counter");
+  document.body.appendChild(element);
+  await element._mochiReady;
+
+  const button = element.shadowRoot.querySelector('button[data-mochi-click="increment"]');
+  button.setAttribute("data-mochi-modifiers-click", "prevent,stop");
+  const prevented = new MouseEvent("click", { bubbles: true, cancelable: true, composed: true });
+  button.dispatchEvent(prevented);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(prevented.defaultPrevented, true);
+  assert.deepEqual(
+    loader.takeCoverage().events.filter((event) => event.kind === "handler"),
+    [{ kind: "handler", component: "MyCounter", method: "increment" }],
+  );
+
+  button.setAttribute("data-mochi-modifiers-click", "self");
+  const selfTarget = new MouseEvent("click", { bubbles: true, cancelable: true, composed: true });
+  button.dispatchEvent(selfTarget);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(selfTarget.defaultPrevented, false);
+  assert.deepEqual(
+    loader.takeCoverage().events.filter((event) => event.kind === "handler"),
+    [{ kind: "handler", component: "MyCounter", method: "increment" }],
+  );
+});
+
 test("boot rejects a runtime whose compiled capacity profile differs from the manifest", async () => {
   await assert.rejects(
     async () => {
