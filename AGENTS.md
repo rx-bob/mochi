@@ -88,6 +88,17 @@ automatically when available. Do not wrap Crystal commands in `env -i` or
 `perl exec`; those can strip `DYLD_LIBRARY_PATH` and make the binary fail before
 the suite starts.
 
+### Ruby behavior test coverage
+
+`mochi test` enables behavioral coverage by default. It writes
+`coverage/mochi-coverage.json` under the project root and prints a summary.
+`--no-coverage` disables both. Coverage records mounts, directly bound
+handlers, declared child-event emits, template branches, rows, and row arms,
+and credits assertions to the component that owns the asserted target. It is
+not Ruby line or branch coverage. See the
+[coverage contract](references/COVERAGE_CONTRACT.md) for units, IDs,
+attribution, partial runs, the JSON schema, and v1 limits.
+
 ## CLI reference
 
 ### Installing the development command
@@ -127,7 +138,7 @@ build-time profile format and custom artifact workflow.
 * `mochi --initialize=PROJECT` creates the generated Ruby project.
 * `mochi -i INPUT -o OUTPUT [--typecheck]` builds an application bundle.
 * `mochi lint [-i PROJECT] [--config=PATH] [--format=text|json] [--help]` checks the project's Ruby sources; it exits 0 when clean, 1 for any warning or error, and 2 for invocation, configuration, or I/O failure.
-* `mochi test -i PROJECT [--browsers=chromium,firefox,webkit|all] [--test-file=FILE]` runs Ruby behavior tests; `FILE` is an existing `*_test.rb` path relative to `test/`.
+* `mochi test -i PROJECT [--browsers=chromium,firefox,webkit|all] [--test-file=FILE] [--no-coverage]` runs Ruby behavior tests; `FILE` is an existing `*_test.rb` path relative to `test/`. Behavioral coverage is on by default and writes `coverage/mochi-coverage.json`; see the [coverage contract](references/COVERAGE_CONTRACT.md).
 * `mochi dev --config=FILE --root=DIR` serves a local project.
 
 Ordinary compilation, `mochi dev`, and `mochi test` do not run lint. The

@@ -222,9 +222,9 @@ tasks:
         MOCHI_FRONTEND_DIR="$frontend_dir" npx playwright test tests/gvm_evolved_features.spec.ts --grep "Cowboy integration" --reporter=line
 
   compile-time:test:
-    desc: Verify compile-time and framework e2e worktree guards reject regressions
+    desc: Verify compile-time gates, documentation links, and e2e worktree guards
     cmds:
-      - node --test scripts/compile_time_gate.test.cjs scripts/check_e2e_worktree.test.cjs
+      - node --test scripts/compile_time_gate.test.cjs scripts/check_e2e_worktree.test.cjs scripts/docs_links.test.cjs
 
   compile-time:
     desc: Gate representative cold, warm, and edited application builds below one second

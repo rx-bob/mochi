@@ -57,9 +57,17 @@ it. Every enabled warning or error is blocking, and the command exits nonzero
 for either. See the [lint contract](references/LINT_CONTRACT.md) for
 configuration, exit codes, rule defaults, and suppression forms.
 
-`mochi test` runs in Chromium, Firefox, and WebKit. Use
-`mochi test -i . --browsers=chromium` for a single engine, or add `--typecheck`
-to the build command to check your Ruby with Sorbet.
+## Testing
+
+`mochi test -i .` runs Ruby behavior tests in Chromium, Firefox, and WebKit.
+Use `--browsers=chromium` for one engine. Behavioral coverage is on by
+default: the run writes `coverage/mochi-coverage.json` and prints a summary.
+Pass `--no-coverage` for tight loops or when the artifact is unwanted.
+Generated projects ignore `coverage/` in `.gitignore`.
+
+Add `--typecheck` to the build command to check your Ruby with Sorbet. See the
+[coverage contract](references/COVERAGE_CONTRACT.md) for unit kinds,
+attribution, partial runs, the artifact schema, and v1 limits.
 
 ## Example Component
 
@@ -95,6 +103,8 @@ page. The generated starter already includes a counter and a test to try.
 
 - [Ruby task guide](references/RUBY_TASK_GUIDE.md): recipes for timers, preferences, downloads, events, datasets, shortcuts, and screen lifetimes.
 - [Lint contract](references/LINT_CONTRACT.md): CLI, configuration, exit codes, rule defaults, and inline suppressions.
+- [Coverage contract](references/COVERAGE_CONTRACT.md): behavioral units,
+  assertion attribution, partial runs, artifact schema, and v1 limits.
 - [Ruby examples](e2e/fixtures/ui_contracts/README.md): a record inspector, SVG graph editor, and nested form.
 - [Supported Ruby](references/RUBY_SURFACE.md): available APIs and current limits.
 - [Project guide](AGENTS.md): styling, props, events, routing, capabilities, and contributor commands.
