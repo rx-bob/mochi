@@ -4205,7 +4205,9 @@
     state.index = -1;
   }
 
-  function mountConditionalBranch(element, target, branch, state, index) {
+  // Attribute conditionals compile to ordinary attr bindings and never mount
+  // through this branch path, so v1 records no branch coverage for those arms.
+  function mountConditionalBranch(element, target, branch, state, index, bindingId) {
     var parent = target.parentNode;
     if (!parent) return;
 
@@ -4239,6 +4241,8 @@
       var childTarget = element.bindingTargets[binding.id];
       if (childTarget) applyBindingValue(element, childTarget, binding, element.bindingValues[binding.id]);
     });
+
+    recordElementCoverage("branch", element, bindingId, index);
   }
 
   function applyCondPatch(element, target, binding, value) {
@@ -4250,7 +4254,7 @@
 
     if (state.index >= 0) unmountConditionalBranch(element, state);
     if (nextIndex >= 0 && branches[nextIndex]) {
-      mountConditionalBranch(element, target, branches[nextIndex], state, nextIndex);
+      mountConditionalBranch(element, target, branches[nextIndex], state, nextIndex, binding.id);
     }
   }
 
@@ -4438,18 +4442,18 @@
     return hosts;
   }
 
-  function buildRowEntry(descriptor, row, index, parentContext, insertionContext) {
+  function buildRowEntry(descriptor, row, index, parentContext, insertionContext, element) {
     var context = {
       blockId: descriptor.id,
       item: row[0],
       index: index,
       parent: parentContext || null
     };
-    return buildRowFragment(descriptor, context, insertionContext);
+    return buildRowFragment(descriptor, context, insertionContext, element, descriptor.id);
   }
 
   // Branch fragments share the row's mutable context; they introduce no loop.
-  function buildRowFragment(descriptor, context, insertionContext) {
+  function buildRowFragment(descriptor, context, insertionContext, element, rowBlockId) {
     var fragment = rowFragmentFor(rowTemplateMarkup(descriptor), insertionContext, descriptor);
     unescapeRowText(fragment);
     var slotHosts = collectRowSlotHosts(fragment, descriptor);
@@ -4492,7 +4496,9 @@
       attrHosts: attrHosts,
       childAnchors: childAnchors,
       conditionalAnchors: conditionalAnchors,
-      insertionContext: insertionContext
+      insertionContext: insertionContext,
+      element: element || null,
+      rowBlockId: rowBlockId === undefined || rowBlockId === null ? descriptor.id : rowBlockId
     };
   }
 
@@ -4721,12 +4727,25 @@
       var fresh = !state.entry;
       var context = state.anchor.parentNode;
       if (context.nodeType === 11) context = entry.insertionContext;
-      var branch = state.entry || buildRowFragment(descriptor, entry.context, context);
+      var branch = state.entry || buildRowFragment(
+        descriptor,
+        entry.context,
+        context,
+        entry.element,
+        entry.rowBlockId
+      );
       var payload = value[1];
       updateRowFragment(branch, payload[0], payload[1], payload[2]);
       if (fresh) insertRowBefore(branch, state.anchor);
       state.entry = branch;
       state.index = index;
+      recordElementCoverage(
+        "row_branch",
+        entry.element,
+        entry.rowBlockId,
+        conditional.id,
+        index
+      );
     });
   }
 
@@ -4747,11 +4766,18 @@
         throw new Error("mochi-loader: missing nested list anchor " + child.id +
           " for binding descriptor " + entry.descriptor.id);
       }
-      reconcileEach(anchor, child, childRows, entry.context, entry.insertionContext);
+      reconcileEach(
+        anchor,
+        child,
+        childRows,
+        entry.context,
+        entry.insertionContext,
+        entry.element
+      );
     });
   }
 
-  function reconcileEach(anchor, descriptor, rows, parentContext, insertionContext) {
+  function reconcileEach(anchor, descriptor, rows, parentContext, insertionContext, element) {
     if (!Array.isArray(rows)) {
       throw new Error("mochi-loader: each patch must be an array for binding " + descriptor.id);
     }
@@ -4777,7 +4803,7 @@
       var entry = previous.get(item.key);
       item.isNew = !entry;
       if (!entry) entry = buildRowEntry(descriptor, item.row, item.index, parentContext,
-        parent.nodeType === 11 && insertionContext ? insertionContext : parent);
+        parent.nodeType === 11 && insertionContext ? insertionContext : parent, element);
       item.entry = entry;
       next.set(item.key, entry);
       ordered.push(entry);
@@ -4803,6 +4829,7 @@
     });
 
     state.items = next;
+    recordElementCoverage("row", element, descriptor.id);
   }
 
   function applyEachPatch(element, target, binding, value) {
@@ -4820,7 +4847,7 @@
         throw new Error("mochi-loader: each patch must be an array for binding " + binding.id);
       }
     }
-    reconcileEach(target, descriptor, rows, null);
+    reconcileEach(target, descriptor, rows, null, undefined, element);
   }
 
   function applyPatchRecord(element, record) {
@@ -6013,9 +6040,19 @@
     }
   }
 
+  function coverageComponent(element) {
+    var component = element && element._mochiComponent;
+    return component && component.class_name ? component.class_name : "";
+  }
+
+  function recordElementCoverage(kind, element, first, second, third) {
+    if (!state.coverage) return;
+    recordCoverage(kind, coverageComponent(element), first, second, third);
+  }
+
   function recordCoverage(kind, component, first, second, third) {
     var coverage = state.coverage;
-    if (!coverage) return;
+    if (!coverage || !component) return;
     var key = coverageKey(kind, component, first, second, third);
     if (!key || coverage.seen.has(key)) return;
     if (coverage.events.length >= COVERAGE_EVENT_LIMIT) {

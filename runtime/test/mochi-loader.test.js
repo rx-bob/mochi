@@ -893,6 +893,176 @@ test("coverage records handlers that run with prevent, stop, and self modifiers"
   );
 });
 
+test("coverage records each conditional arm only when it renders", async () => {
+  const component = {
+    tag_name: "branch-coverage-check",
+    class_name: "BranchCoverageCheck",
+    chi_file: "branch-coverage-check.chi",
+    html_template: "<!--if-anchor-0-->",
+    css: "",
+    bindings: [
+      {
+        id: 0,
+        path: [0],
+        kind: "cond",
+        attr_name: null,
+        template_text: "",
+        getter_sym: "__mochi_bind_0",
+        branches: [
+          { html_template: '<p class="a">A</p>', bindings: [], events: [] },
+          { html_template: '<p class="b">B</p>', bindings: [], events: [] },
+          { html_template: '<p class="c">C</p>', bindings: [], events: [] },
+        ],
+      },
+    ],
+    events: [],
+  };
+  const { loader, module } = await setup([component], { coverage: true });
+  module.patchQueue.push({ patches: [{ id: 0, value: "0" }] });
+
+  const element = document.createElement("branch-coverage-check");
+  document.body.appendChild(element);
+  await element._mochiReady;
+
+  const branches = () =>
+    loader.takeCoverage().events.filter((event) => event.kind === "branch");
+  assert.deepEqual(branches(), [
+    { kind: "branch", component: "BranchCoverageCheck", binding_id: 0, branch_index: 0 },
+  ]);
+
+  module.patchQueue.push({ patches: [{ id: 0, value: "1" }] });
+  loader.applyPatches(element);
+  assert.deepEqual(branches(), [
+    { kind: "branch", component: "BranchCoverageCheck", binding_id: 0, branch_index: 1 },
+  ]);
+
+  module.patchQueue.push({ patches: [{ id: 0, value: "-1" }] });
+  loader.applyPatches(element);
+  assert.deepEqual(branches(), []);
+});
+
+test("coverage records one row event for a large each block", async () => {
+  const component = {
+    tag_name: "each-coverage-check",
+    class_name: "EachCoverageCheck",
+    chi_file: "each-coverage-check.chi",
+    html_template: "<!--each-anchor-0-->",
+    css: "",
+    bindings: [
+      {
+        id: 0,
+        path: [0],
+        kind: "each",
+        attr_name: null,
+        template_text: "",
+        getter_sym: "__mochi_each_0_rows",
+        each_rows: {
+          id: 0,
+          template: "<li>\uE0020\uE003</li>",
+          bindings: [{ slot: 0, kind: "text", attr_name: null }],
+          children: [],
+        },
+      },
+    ],
+    events: [],
+  };
+  const rows = Array.from({ length: 480 }, (_, index) => [
+    { id: String(index) },
+    [String(index)],
+    [],
+  ]);
+  const { loader, module } = await setup([component], { coverage: true });
+  module.patchQueue.push({ patches: [{ id: 0, value: JSON.stringify(rows) }] });
+
+  const element = document.createElement("each-coverage-check");
+  document.body.appendChild(element);
+  await element._mochiReady;
+
+  assert.equal(element.shadowRoot.querySelectorAll("li").length, 480);
+  assert.deepEqual(
+    loader.takeCoverage().events.filter((event) => event.kind === "row"),
+    [{ kind: "row", component: "EachCoverageCheck", block_id: 0 }],
+  );
+});
+
+test("coverage records nested row conditional arms with row identity", async () => {
+  const textSlot = [{ slot: 0, kind: "text", attr_name: null }];
+  const component = {
+    tag_name: "row-branch-coverage-check",
+    class_name: "RowBranchCoverageCheck",
+    chi_file: "row-branch-coverage-check.chi",
+    html_template: "<!--each-anchor-0-->",
+    css: "",
+    events: [],
+    bindings: [
+      {
+        id: 0,
+        path: [0],
+        kind: "each",
+        getter_sym: "__mochi_each_0_rows",
+        each_rows: {
+          id: 0,
+          keyed: true,
+          template: "<section><!--mochi-cond-1--></section>",
+          bindings: [],
+          children: [],
+          conditionals: [
+            {
+              id: 1,
+              branches: [
+                { id: 2, template: '<p class="open">\uE0020\uE003</p>', bindings: textSlot, children: [] },
+                { id: 3, template: '<p class="closed">\uE0020\uE003</p>', bindings: textSlot, children: [] },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  };
+  const row = (selection, label) => [
+    { id: "group" },
+    [],
+    [],
+    "group",
+    [selection === null ? null : [selection, [[label], [], []]]],
+  ];
+  const { loader, module } = await setup([component], { coverage: true });
+  const enqueue = (value) =>
+    module.patchQueue.push({ patches: [{ id: 0, value: JSON.stringify([value]) }] });
+  const branches = () =>
+    loader.takeCoverage().events.filter((event) => event.kind === "row_branch");
+
+  enqueue(row(null, ""));
+  const element = document.createElement("row-branch-coverage-check");
+  document.body.appendChild(element);
+  await element._mochiReady;
+  assert.deepEqual(branches(), []);
+
+  enqueue(row(0, "Open"));
+  loader.applyPatches(element);
+  assert.deepEqual(branches(), [
+    {
+      kind: "row_branch",
+      component: "RowBranchCoverageCheck",
+      block_id: 0,
+      conditional_id: 1,
+      branch_index: 0,
+    },
+  ]);
+
+  enqueue(row(1, "Closed"));
+  loader.applyPatches(element);
+  assert.deepEqual(branches(), [
+    {
+      kind: "row_branch",
+      component: "RowBranchCoverageCheck",
+      block_id: 0,
+      conditional_id: 1,
+      branch_index: 1,
+    },
+  ]);
+});
+
 test("boot rejects a runtime whose compiled capacity profile differs from the manifest", async () => {
   await assert.rejects(
     async () => {
