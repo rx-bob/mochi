@@ -7,6 +7,7 @@ const path = require("node:path");
 const {
   buildInventory,
   resolveCoverage,
+  resolveAssertions,
   joinKey,
   CoverageInventoryError,
 } = require("../../e2e/mochi_coverage.cjs");
@@ -367,6 +368,86 @@ test("resolver rejects a missing or empty coverage inventory", () => {
       return true;
     });
   }
+});
+
+test("assertion resolver credits mount units and preserves suite counts", () => {
+  withBundle(
+    [
+      {
+        tag: "parent-root",
+        className: "ParentRoot",
+        package: "component:parent-root",
+        units: [unit("component:ParentRoot#mount", "mount")],
+      },
+      {
+        tag: "child-badge",
+        className: "ChildBadge",
+        package: "component:child-badge",
+        units: [unit("component:ChildBadge#mount", "mount")],
+      },
+    ],
+    {},
+    (root) => {
+      const inventory = buildInventory(root);
+      const result = resolveAssertions(inventory, {
+        components: ["ParentRoot", "ChildBadge", "ParentRoot"],
+        unattributed: 2,
+        suite_only: 1,
+      });
+
+      assert.deepEqual(Object.keys(result.asserted), ["ChildBadge", "ParentRoot"]);
+      assert.deepEqual(JSON.parse(JSON.stringify(result.asserted)), {
+        ChildBadge: ["component:ChildBadge#mount"],
+        ParentRoot: ["component:ParentRoot#mount"],
+      });
+      assert.equal(result.unattributed_assertions, 2);
+      assert.equal(result.suite_only_assertions, 1);
+      assert.deepEqual(result.unknown, []);
+      assert.deepEqual(result.warnings, []);
+    },
+  );
+});
+
+test("assertion resolver dedupes unknown components and missing owners", () => {
+  withBundle(
+    [{
+      tag: "my-counter",
+      className: "MyCounter",
+      package: "component:my-counter",
+      units: [unit("component:MyCounter#mount", "mount")],
+    }],
+    {},
+    (root) => {
+      const inventory = buildInventory(root);
+      const result = resolveAssertions(inventory, {
+        components: ["Ghost", "Ghost", "", ""],
+        unattributed: 0,
+        suite_only: 0,
+      });
+
+      assert.deepEqual(JSON.parse(JSON.stringify(result.asserted)), {});
+      assert.deepEqual(result.unknown, [{
+        component: "",
+        reason: "assertion has no component owner",
+      }, {
+        component: "Ghost",
+        reason: "unknown assertion component",
+      }]);
+      assert.deepEqual(result.warnings, [
+        "coverage: assertion has no component owner",
+        "coverage: unknown assertion component 'Ghost'",
+      ]);
+    },
+  );
+});
+
+test("assertion resolver rejects a missing inventory", () => {
+  assert.throws(() => resolveAssertions(null, {}), (error) => {
+    assert.ok(error instanceof CoverageInventoryError);
+    assert.equal(error.exitCode, 2);
+    assert.match(error.message, /coverage inventory is missing/);
+    return true;
+  });
 });
 
 function unit(id, kind, fields = {}, line = 1) {

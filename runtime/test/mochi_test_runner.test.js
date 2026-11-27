@@ -4,6 +4,7 @@ const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { JSDOM } = require("jsdom");
 
 process.env.MOCHI_TEST_RUNNER_LIBRARY = "1";
 const { syntheticFiles, assertDownload } = require("../../e2e/mochi_test_runner.cjs");
@@ -54,7 +55,12 @@ test("browser runner reports invalid test paths at the calling Ruby line", () =>
 });
 
 const { EventEmitter } = require("node:events");
-const { collectDiagnostics, assertDiagnostics, runCase } = require("../../e2e/mochi_test_runner.cjs");
+const {
+  collectDiagnostics,
+  assertDiagnostics,
+  inspectTarget,
+  runCase,
+} = require("../../e2e/mochi_test_runner.cjs");
 
 function diagnosticPage() {
   const page = new EventEmitter();
@@ -137,7 +143,7 @@ test("runner fails before launching browsers when coverage inventory is missing"
   }
 });
 
-function coveragePage({ coverage = null, drainError = null } = {}) {
+function coveragePage({ coverage = null, drainError = null, inspectResult = null } = {}) {
   const page = new EventEmitter();
   const initScripts = [];
   const evaluations = [];
@@ -156,6 +162,7 @@ function coveragePage({ coverage = null, drainError = null } = {}) {
       if (drainError) throw drainError;
       return coverage;
     }
+    if (source.includes("componentOwner")) return inspectResult;
     if (source.includes("__mochiTestErrors")) return [];
     return undefined;
   };
@@ -183,7 +190,10 @@ test("runner enables coverage before navigation and drains it once per test", as
 
   assert.equal(result.status, "passed");
   assert.equal(Number.isInteger(result.duration_ms), true);
-  assert.deepEqual(result.coverage, drained);
+  assert.deepEqual(result.coverage, {
+    ...drained,
+    assertions: { components: [], unattributed: 0, suite_only: 0 },
+  });
   assert.equal(harness.initScripts.length, 2);
   assert.equal(harness.actions.indexOf("goto") > harness.actions.indexOf("init"), true);
 
@@ -215,6 +225,42 @@ test("runner omits coverage setup and drain when disabled", async () => {
   assert.equal(harness.closed(), true);
 });
 
+test("assertion ownership resolves nested child, parent, and no host", () => {
+  const dom = new JSDOM("<!doctype html><body><parent-root></parent-root></body>");
+  const document = dom.window.document;
+  const parent = document.querySelector("parent-root");
+  parent._mochiComponent = { class_name: "ParentRoot" };
+  const parentRoot = parent.attachShadow({ mode: "open" });
+  parentRoot.innerHTML = '<span class="parent-label">Parent</span><child-badge></child-badge>';
+  const child = parentRoot.querySelector("child-badge");
+  child._mochiComponent = { class_name: "ChildBadge" };
+  child.attachShadow({ mode: "open" }).innerHTML =
+    '<span class="label">Child</span><span class="label">Second</span>';
+  const plain = document.createElement("plain-host");
+  document.body.appendChild(plain);
+  plain.attachShadow({ mode: "open" }).innerHTML = '<span class="plain">Plain</span>';
+
+  const previous = globalThis.document;
+  globalThis.document = document;
+  try {
+    assert.deepEqual(inspectTarget({
+      tag: "parent-root",
+      step: { operation: "assert_text", selector: "child-badge >>> .label" },
+    }), { actual: "Child", component: "ChildBadge" });
+    assert.deepEqual(inspectTarget({
+      tag: "parent-root",
+      step: { operation: "assert_text", selector: ".parent-label" },
+    }), { actual: "Parent", component: "ParentRoot" });
+    assert.deepEqual(inspectTarget({
+      tag: "plain-host",
+      step: { operation: "assert_text", selector: ".plain" },
+    }), { actual: "Plain", component: null });
+  } finally {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  }
+});
+
 test("runner keeps partial coverage when a step fails", async () => {
   const partial = {
     enabled: true,
@@ -237,8 +283,205 @@ test("runner keeps partial coverage when a step fails", async () => {
 
   assert.match(failure.message, /coverage_test\.rb:7: unsupported Ruby test operation 'unsupported'/);
   assert.equal(failure.result.status, "failed");
-  assert.deepEqual(failure.result.coverage, partial);
+  assert.deepEqual(failure.result.coverage, {
+    ...partial,
+    assertions: { components: [], unattributed: 0, suite_only: 0 },
+  });
   assert.equal(harness.closed(), true);
+});
+
+test("runner records asserted component ownership for selector assertions", async () => {
+  const drained = {
+    enabled: true,
+    events: [],
+    packages: [],
+    truncated: false,
+  };
+  const harness = coveragePage({
+    coverage: drained,
+    inspectResult: { actual: "ok", component: "ChildBadge" },
+  });
+  const result = await runCase(harness.driver, "chromium", "http://127.0.0.1", {
+    name: "assertion owner",
+    ruby_file: "coverage_test.rb",
+    line: 11,
+    steps: [{
+      operation: "mount",
+      tag: "parent-root",
+      props: {},
+      ruby_file: "coverage_test.rb",
+      line: 10,
+    }, {
+      operation: "assert_text",
+      selector: "child-badge >>> .label",
+      expected: "ok",
+      ruby_file: "coverage_test.rb",
+      line: 11,
+    }],
+  }, { coverage: true });
+
+  assert.deepEqual(result.coverage.assertions, {
+    components: ["ChildBadge"],
+    unattributed: 0,
+    suite_only: 0,
+  });
+});
+
+test("runner counts selector assertions without a component as unattributed", async () => {
+  const drained = {
+    enabled: true,
+    events: [],
+    packages: [],
+    truncated: false,
+  };
+  const harness = coveragePage({
+    coverage: drained,
+    inspectResult: { missing: true, component: null },
+  });
+  let failure = null;
+  try {
+    await runCase(harness.driver, "chromium", "http://127.0.0.1", {
+      name: "unattributed assertion",
+      ruby_file: "coverage_test.rb",
+      line: 13,
+      steps: [{
+        operation: "mount",
+        tag: "parent-root",
+        props: {},
+        ruby_file: "coverage_test.rb",
+        line: 12,
+      }, {
+        operation: "assert_text",
+        selector: ".missing",
+        expected: "anything",
+        ruby_file: "coverage_test.rb",
+        line: 13,
+      }],
+    }, { coverage: true });
+  } catch (error) {
+    failure = error;
+  }
+
+  assert.match(failure.message, /selector '\.missing' matched no visible element/);
+  assert.deepEqual(failure.result.coverage.assertions, {
+    components: [],
+    unattributed: 1,
+    suite_only: 0,
+  });
+});
+
+test("runner attributes assert_state through the >>> selector walk", async () => {
+  const harness = coveragePage({
+    coverage: { enabled: true, events: [], packages: [], truncated: false },
+    inspectResult: { actual: "State", component: "ChildBadge" },
+  });
+  const result = await runCase(harness.driver, "chromium", "http://127.0.0.1", {
+    name: "assert state owner",
+    ruby_file: "coverage_test.rb",
+    line: 15,
+    steps: [{
+      operation: "mount",
+      tag: "parent-root",
+      props: {},
+      ruby_file: "coverage_test.rb",
+      line: 14,
+    }, {
+      operation: "assert_state",
+      selector: "child-badge >>> .state",
+      expected: "State",
+      ruby_file: "coverage_test.rb",
+      line: 15,
+    }],
+  }, { coverage: true });
+
+  assert.deepEqual(result.coverage.assertions, {
+    components: ["ChildBadge"],
+    unattributed: 0,
+    suite_only: 0,
+  });
+});
+
+test("runner does not count actions as assertions", async () => {
+  const harness = coveragePage({
+    coverage: { enabled: true, events: [], packages: [], truncated: false },
+    inspectResult: { ok: true, component: "ParentRoot" },
+  });
+  const result = await runCase(harness.driver, "chromium", "http://127.0.0.1", {
+    name: "action only",
+    ruby_file: "coverage_test.rb",
+    line: 17,
+    steps: [{
+      operation: "mount",
+      tag: "parent-root",
+      props: {},
+      ruby_file: "coverage_test.rb",
+      line: 16,
+    }, {
+      operation: "click",
+      selector: ".next",
+      ruby_file: "coverage_test.rb",
+      line: 17,
+    }],
+  }, { coverage: true });
+
+  assert.deepEqual(result.coverage.assertions, {
+    components: [],
+    unattributed: 0,
+    suite_only: 0,
+  });
+});
+
+test("runner counts download and expect_error assertions as suite-only", async () => {
+  for (const steps of [
+    [{
+      operation: "assert_download",
+      filename: "report.csv",
+      bytes: [1],
+      ruby_file: "coverage_test.rb",
+      line: 19,
+    }],
+    [{
+      operation: "expect_error",
+      message: "expected failure",
+      ruby_file: "coverage_test.rb",
+      line: 20,
+    }, {
+      operation: "wait",
+      ruby_file: "coverage_test.rb",
+      line: 21,
+    }],
+  ]) {
+    const harness = coveragePage();
+    let failure = null;
+    try {
+      await runCase(harness.driver, "chromium", "http://127.0.0.1", {
+        name: "suite assertion", ruby_file: "coverage_test.rb", line: steps[0].line, steps,
+      }, { coverage: true });
+    } catch (error) {
+      failure = error;
+    }
+    assert.equal(failure.result.coverage.assertions.suite_only, 1);
+  }
+});
+
+test("runner counts pointer release assertions as unattributed", async () => {
+  const harness = coveragePage();
+  const result = await runCase(harness.driver, "chromium", "http://127.0.0.1", {
+    name: "pointer assertion",
+    ruby_file: "coverage_test.rb",
+    line: 23,
+    steps: [{
+      operation: "assert_pointer_capture_released",
+      ruby_file: "coverage_test.rb",
+      line: 23,
+    }],
+  }, { coverage: true });
+
+  assert.deepEqual(result.coverage.assertions, {
+    components: [],
+    unattributed: 1,
+    suite_only: 0,
+  });
 });
 
 test("runner reports an explicit empty coverage warning when the drain fails", async () => {

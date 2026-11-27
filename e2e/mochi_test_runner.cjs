@@ -6,6 +6,15 @@ const playwright = require("playwright");
 // The compiler writes this helper beside the runner in the test workspace.
 const coverageHelper = require("./mochi_coverage.cjs");
 
+const ASSERTION_OPERATIONS = new Set([
+  "assert_focused",
+  "assert_text",
+  "assert_state",
+  "assert_attribute",
+  "assert_no_attribute",
+  "assert_value",
+]);
+
 const contentTypes = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -351,6 +360,70 @@ async function drainCoverageSink(page) {
   }
 }
 
+function inspectTarget({ tag, step }) {
+  const componentOwner = (node) => {
+    let current = node;
+    while (current) {
+      const component = current._mochiComponent;
+      if (component && typeof component.class_name === "string" && component.class_name.length > 0) {
+        return component.class_name;
+      }
+      const root = current.getRootNode && current.getRootNode();
+      if (root && root.host) {
+        current = root.host;
+        continue;
+      }
+      current = current.parentNode;
+    }
+    return null;
+  };
+
+  const element = document.querySelector(tag);
+  if (!element || !element.shadowRoot) return { missing: true, component: null };
+  const target = (() => {
+    const parts = step.selector.split(/\s*>>>\s*/).filter(Boolean);
+    let scope = element.shadowRoot;
+    let found = null;
+    for (let index = 0; index < parts.length; index += 1) {
+      found = scope && scope.querySelector(parts[index]);
+      if (!found) return null;
+      if (index + 1 < parts.length) scope = found.shadowRoot;
+    }
+    return found;
+  })();
+  if (!target) return { missing: true, component: null };
+  const component = componentOwner(target);
+
+  if (step.operation === "focus" || step.operation === "assert_focused") {
+    if (step.operation === "focus") target.focus();
+    let active = document.activeElement;
+    while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
+    return { focused: active === target, component };
+  }
+  if (step.operation === "click") {
+    if (typeof target.click === "function") target.click();
+    else target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, composed: true }));
+    return { ok: true, component };
+  }
+  if (step.operation === "fill") {
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ||
+          target instanceof HTMLSelectElement)) {
+      return { invalid: "target is not a form control", component };
+    }
+    target.value = step.value;
+    target.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    target.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+    return { ok: true, component };
+  }
+  if (step.operation === "assert_attribute" || step.operation === "assert_no_attribute") {
+    return { present: target.hasAttribute(step.name), actual: target.getAttribute(step.name), component };
+  }
+  if (step.operation === "assert_value") return { actual: target.value, component };
+  if (step.operation === "assert_state") return { actual: (target.innerText || "").trim(), component };
+  const actual = (target.innerText || target.textContent || "").trim();
+  return { actual, component };
+}
+
 async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
   const coverageEnabled = options.coverage !== false;
   const startedAt = performance.now();
@@ -360,6 +433,13 @@ async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
   let failure = null;
   let coverage = null;
   let result = null;
+  const assertionCoverage = { components: [], unattributed: 0, suite_only: 0 };
+  // Assertion attempts stay in the evidence set even when the check itself fails.
+  const recordAssertion = (component) => {
+    if (!coverageEnabled) return;
+    if (typeof component === "string" && component.length > 0) assertionCoverage.components.push(component);
+    else assertionCoverage.unattributed += 1;
+  };
   try {
     page = await browser.newPage();
     const drainDiagnostics = collectDiagnostics(page);
@@ -433,6 +513,7 @@ async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
         }
         expectedError = step.message;
         expectationOrigin = origin;
+        assertionCoverage.suite_only += 1;
         continue;
       }
       let actionError = null;
@@ -540,6 +621,9 @@ async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
             const observed = await page.evaluate((id) => window.__mochiTestLostCaptures.includes(id), pointerId);
             if (!observed) throw new Error(`${origin}: browser did not deliver lostpointercapture`);
           } else {
+            if (step.operation === "assert_pointer_capture_released") {
+              assertionCoverage.unattributed += 1;
+            }
             const captured = await page.evaluate(() => {
               return !!window.__mochiTestCaptureTarget();
             });
@@ -548,50 +632,10 @@ async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
         } else if (step.operation === "press") {
           if (!host) throw new Error(`${origin}: mount a component before using press`);
           await page.keyboard.press(step.key);
-        } else if (["click", "fill", "focus", "assert_focused", "assert_text", "assert_attribute", "assert_no_attribute", "assert_value"].includes(step.operation)) {
+        } else if (["click", "fill", "focus", "assert_focused", "assert_text", "assert_state", "assert_attribute", "assert_no_attribute", "assert_value"].includes(step.operation)) {
           if (!host) throw new Error(`${origin}: mount a component before using ${step.operation}`);
-          const result = await page.evaluate(({ tag, step }) => {
-            const element = document.querySelector(tag);
-            const target = (() => {
-              const parts = step.selector.split(/\s*>>>\s*/).filter(Boolean);
-              let scope = element.shadowRoot;
-              let found = null;
-              for (let index = 0; index < parts.length; index += 1) {
-                found = scope && scope.querySelector(parts[index]);
-                if (!found) return null;
-                if (index + 1 < parts.length) scope = found.shadowRoot;
-              }
-              return found;
-            })();
-            if (!target) return { missing: true };
-            if (step.operation === "focus" || step.operation === "assert_focused") {
-              if (step.operation === "focus") target.focus();
-              let active = document.activeElement;
-              while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
-              return { focused: active === target };
-            }
-            if (step.operation === "click") {
-              if (typeof target.click === "function") target.click();
-              else target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, composed: true }));
-              return { ok: true };
-            }
-            if (step.operation === "fill") {
-              if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ||
-                    target instanceof HTMLSelectElement)) {
-                return { invalid: "target is not a form control" };
-              }
-              target.value = step.value;
-              target.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-              target.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
-              return { ok: true };
-            }
-            if (step.operation === "assert_attribute" || step.operation === "assert_no_attribute") {
-              return { present: target.hasAttribute(step.name), actual: target.getAttribute(step.name) };
-            }
-            if (step.operation === "assert_value") return { actual: target.value };
-            const actual = (target.innerText || target.textContent || "").trim();
-            return { actual };
-          }, { tag: host, step });
+          const result = await page.evaluate(inspectTarget, { tag: host, step });
+          if (ASSERTION_OPERATIONS.has(step.operation)) recordAssertion(result.component);
 
           if (result.missing) throw new Error(`${origin}: selector '${step.selector}' matched no visible element`);
           if (result.invalid) throw new Error(`${origin}: ${result.invalid}`);
@@ -609,6 +653,9 @@ async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
           }
           if (step.operation === "assert_text" && result.actual !== step.expected) {
             throw new Error(`${origin}: expected '${step.expected}' at '${step.selector}', got '${result.actual}'`);
+          }
+          if (step.operation === "assert_state" && result.actual !== step.expected) {
+            throw new Error(`${origin}: expected state '${step.expected}', got '${result.actual}'`);
           }
         } else if (step.operation === "download") {
           if (!host) throw new Error(`${origin}: mount a component before downloading`);
@@ -636,6 +683,7 @@ async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
             lastDownload = { filename: artifact.suggestedFilename(), bytes: Buffer.concat(chunks) };
           } finally { await artifact.delete(); }
         } else if (step.operation === "assert_download") {
+          assertionCoverage.suite_only += 1;
           assertDownload(lastDownload, step, origin);
         } else if (step.operation === "select_files") {
           if (!host) throw new Error(`${origin}: mount a component before selecting files`);
@@ -655,12 +703,6 @@ async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
         } else if (step.operation === "drag") {
           if (!host) throw new Error(`${origin}: mount a component before dragging`);
           await page.locator(host).locator(step.source).dragTo(page.locator(host).locator(step.target));
-        } else if (step.operation === "assert_state") {
-          if (!host) throw new Error(`${origin}: mount a component before asserting state`);
-          const actual = await page.locator(host).locator(step.selector).innerText();
-          if (actual.trim() !== step.expected) {
-            throw new Error(`${origin}: expected state '${step.expected}', got '${actual.trim()}'`);
-          }
         } else if (step.operation === "wait_for") {
           if (!host) throw new Error(`${origin}: mount a component before using wait_for`);
           await waitForTarget(page, host, step, origin);
@@ -733,11 +775,19 @@ async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
     failure = error.message.startsWith(`${origin}:`) ? error : new Error(`${origin}: ${error.message}`);
   } finally {
     if (page && coverageEnabled) coverage = await drainCoverageSink(page);
+    const assertions = {
+      components: assertionCoverage.components.slice(),
+      unattributed: assertionCoverage.unattributed,
+      suite_only: assertionCoverage.suite_only,
+    };
     result = {
       status,
       duration_ms: Math.max(0, Math.round(performance.now() - startedAt)),
       coverage: coverageEnabled
-        ? coverage || emptyCoverage(page ? "coverage sink unavailable before drain" : "page unavailable before coverage drain")
+        ? {
+          ...(coverage || emptyCoverage(page ? "coverage sink unavailable before drain" : "page unavailable before coverage drain")),
+          assertions,
+        }
         : null,
     };
     if (failure) failure.result = result;
@@ -851,7 +901,15 @@ function assertDownload(actual, step, origin) {
   }
 }
 
-module.exports = { syntheticFiles, collectDiagnostics, assertDiagnostics, runCase, assertDownload, waitForTarget };
+module.exports = {
+  syntheticFiles,
+  collectDiagnostics,
+  assertDiagnostics,
+  inspectTarget,
+  runCase,
+  assertDownload,
+  waitForTarget,
+};
 
 if (require.main === module && process.env.MOCHI_TEST_RUNNER_LIBRARY !== "1") {
   main().catch((error) => {

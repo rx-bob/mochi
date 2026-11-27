@@ -319,7 +319,7 @@ function requireIdentityInteger(identity, field) {
   return identity[field];
 }
 
-function resolveCoverage(inventory, events) {
+function requireResolvedInventory(inventory) {
   if (!inventory || typeof inventory !== "object" || Array.isArray(inventory) ||
       !inventory.byJoin || typeof inventory.byJoin !== "object" || Array.isArray(inventory.byJoin) ||
       !inventory.byComponent || typeof inventory.byComponent !== "object" ||
@@ -328,6 +328,11 @@ function resolveCoverage(inventory, events) {
       "mochi test: coverage inventory is missing; rebuild the test bundle with coverage enabled",
     );
   }
+  return inventory;
+}
+
+function resolveCoverage(inventory, events) {
+  requireResolvedInventory(inventory);
   if (!Array.isArray(events)) {
     return {
       exercised: Object.create(null),
@@ -398,6 +403,70 @@ function resolveCoverage(inventory, events) {
   });
   warnings.sort(compareText);
   return { exercised: ordered, unknown, warnings };
+}
+
+function resolveAssertions(inventory, assertions) {
+  requireResolvedInventory(inventory);
+  const source = assertions && typeof assertions === "object" && !Array.isArray(assertions)
+    ? assertions
+    : {};
+  const components = Array.isArray(source.components) ? source.components : [];
+  const asserted = Object.create(null);
+  const seen = new Set();
+  const seenUnknown = new Set();
+  const unknown = [];
+  const warnings = [];
+  const noteUnknown = (component, reason) => {
+    const key = `${component}\0${reason}`;
+    if (seenUnknown.has(key)) return;
+    seenUnknown.add(key);
+    unknown.push({ component, reason });
+    if (!component) warnings.push("coverage: assertion has no component owner");
+    else if (reason === "unknown assertion component") {
+      warnings.push(`coverage: unknown assertion component '${component}'`);
+    } else {
+      warnings.push(`coverage: ${reason} for '${component}'`);
+    }
+  };
+
+  for (const component of components) {
+    if (typeof component !== "string" || component.length === 0) {
+      noteUnknown("", "assertion has no component owner");
+      continue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(inventory.byComponent, component)) {
+      noteUnknown(component, "unknown assertion component");
+      continue;
+    }
+    const unit = inventory.byJoin[joinKey({ kind: "mount", component })];
+    if (!unit) {
+      noteUnknown(component, "assertion component has no mount unit in the inventory");
+      continue;
+    }
+    if (seen.has(unit.id)) continue;
+    seen.add(unit.id);
+    asserted[component] = [unit.id];
+  }
+
+  const ordered = Object.create(null);
+  for (const component of Object.keys(asserted).sort(compareText)) {
+    ordered[component] = asserted[component];
+  }
+  unknown.sort((left, right) => {
+    return compareText(left.component, right.component) || compareText(left.reason, right.reason);
+  });
+  warnings.sort(compareText);
+  return {
+    asserted: ordered,
+    unattributed_assertions: nonNegativeInteger(source.unattributed),
+    suite_only_assertions: nonNegativeInteger(source.suite_only),
+    unknown,
+    warnings,
+  };
+}
+
+function nonNegativeInteger(value) {
+  return Number.isInteger(value) && value >= 0 ? value : 0;
 }
 
 function unknownReason(inventory, event) {
@@ -482,6 +551,7 @@ function compareText(left, right) {
 module.exports = {
   buildInventory,
   resolveCoverage,
+  resolveAssertions,
   joinKey,
   emptyCounts,
   CoverageInventoryError,
