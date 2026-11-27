@@ -135,12 +135,17 @@ end
 `);
 
   const testFile = path.join(projectDir, "test", "parent_test.rb");
+  const artifact = path.join(projectDir, "coverage", "mochi-coverage.json");
   const writeTest = (body: string) => fs.writeFileSync(testFile, body);
-  const runMochiTest = () => spawnSync(compilerBinary, ["test", "-i", projectDir], {
-    cwd: repoRoot,
-    encoding: "utf8",
-    env: { ...process.env },
-  });
+  const runMochiTest = (extraArgs: string[] = []) => spawnSync(
+    compilerBinary,
+    ["test", "-i", projectDir, ...extraArgs],
+    {
+      cwd: repoRoot,
+      encoding: "utf8",
+      env: { ...process.env },
+    },
+  );
 
   try {
     writeTest(`
@@ -156,6 +161,41 @@ end
     for (const browser of ["chromium", "firefox", "webkit"]) {
       expect(passing.stdout).toContain(`PASS [${browser}] parent value reaches child`);
     }
+    expect(passing.stdout).toContain("Coverage (behavioral)");
+    expect(passing.stdout).toContain("coverage/mochi-coverage.json");
+    expect(fs.existsSync(artifact)).toBe(true);
+
+    const help = spawnSync(compilerBinary, ["test", "--help"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      env: { ...process.env },
+    });
+    expect(help.status, help.stderr).toBe(0);
+    expect(help.stdout).toContain("--no-coverage");
+    expect(help.stdout).toContain("on by default");
+    expect(help.stdout).toContain("coverage/mochi-coverage.json");
+
+    const unknown = spawnSync(compilerBinary, ["test", "--no-cov"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      env: { ...process.env },
+    });
+    expect(unknown.status).toBe(1);
+    expect(unknown.stderr).toContain("Unknown option: --no-cov");
+
+    const missing = spawnSync(compilerBinary, ["test", "--browsers"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      env: { ...process.env },
+    });
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain("Missing argument for --browsers");
+
+    fs.rmSync(path.join(projectDir, "coverage"), { recursive: true, force: true });
+    const optedOut = runMochiTest(["--no-coverage"]);
+    expect(optedOut.status, optedOut.stderr).toBe(0);
+    expect(optedOut.stdout).not.toContain("Coverage (behavioral)");
+    expect(fs.existsSync(artifact)).toBe(false);
 
     writeTest(`
 Mochi::Test.test("wrong output assertion") do
