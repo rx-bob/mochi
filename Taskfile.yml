@@ -48,6 +48,7 @@ tasks:
       - compiler/src/**/*.cr
       - runtime/test/mochi_test_recorder.rb
       - e2e/mochi_test_runner.cjs
+      - e2e/mochi_coverage.cjs
       - compiler/shard.yml
       - compiler/shard.lock
       - fragments/**/*

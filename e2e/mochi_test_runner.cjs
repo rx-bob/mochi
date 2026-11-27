@@ -1,7 +1,10 @@
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
+const { performance } = require("node:perf_hooks");
 const playwright = require("playwright");
+// The compiler writes this helper beside the runner in the test workspace.
+require("./mochi_coverage.cjs");
 
 const contentTypes = {
   ".html": "text/html; charset=utf-8",
@@ -319,12 +322,52 @@ async function settleFrames(page) {
   }));
 }
 
-async function runCase(browser, browserName, baseUrl, testCase) {
+function emptyCoverage(warning) {
+  return {
+    enabled: true,
+    events: [],
+    packages: [],
+    truncated: false,
+    warning,
+  };
+}
+
+async function drainCoverageSink(page) {
+  try {
+    const drained = await page.evaluate(() => {
+      const loader = window.MochiLoader;
+      if (!loader || typeof loader.takeCoverage !== "function") return null;
+      return loader.takeCoverage();
+    });
+    if (!drained || typeof drained !== "object" || !Array.isArray(drained.events)) {
+      return emptyCoverage("coverage sink unavailable before drain");
+    }
+    if (drained.enabled !== true) {
+      return emptyCoverage("coverage sink was not enabled");
+    }
+    return drained;
+  } catch (error) {
+    return emptyCoverage(`coverage drain failed: ${error.message}`);
+  }
+}
+
+async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
+  const coverageEnabled = options.coverage !== false;
+  const startedAt = performance.now();
   let page;
   let origin = sourceLabel(testCase.ruby_file ? testCase : testCase.steps[0] || { ruby_file: "<ruby test>", line: 1 });
+  let status = "failed";
+  let failure = null;
+  let coverage = null;
+  let result = null;
   try {
     page = await browser.newPage();
     const drainDiagnostics = collectDiagnostics(page);
+    if (coverageEnabled) {
+      await page.addInitScript(() => {
+        window.__MOCHI_COVERAGE__ = true;
+      });
+    }
     await page.addInitScript(() => {
       window.__mochiTestErrors = [];
       window.__mochiTestPointer = null;
@@ -685,22 +728,45 @@ async function runCase(browser, browserName, baseUrl, testCase) {
     await settleFrames(page);
     assertDiagnostics(await drainDiagnostics(), origin);
     console.log(`PASS [${browserName}] ${testCase.name}`);
-    return true;
+    status = "passed";
   } catch (error) {
-    if (error.message.startsWith(`${origin}:`)) throw error;
-    throw new Error(`${origin}: ${error.message}`);
+    failure = error.message.startsWith(`${origin}:`) ? error : new Error(`${origin}: ${error.message}`);
   } finally {
-    if (page) await page.close();
+    if (page && coverageEnabled) coverage = await drainCoverageSink(page);
+    result = {
+      status,
+      duration_ms: Math.max(0, Math.round(performance.now() - startedAt)),
+      coverage: coverageEnabled
+        ? coverage || emptyCoverage(page ? "coverage sink unavailable before drain" : "page unavailable before coverage drain")
+        : null,
+    };
+    if (failure) failure.result = result;
+    if (page) {
+      try {
+        await page.close();
+      } catch (closeError) {
+        if (!failure) {
+          failure = closeError.message.startsWith(`${origin}:`)
+            ? closeError
+            : new Error(`${origin}: ${closeError.message}`);
+          failure.result = result;
+        }
+      }
+    }
   }
+  if (failure) throw failure;
+  return result;
 }
 
 async function main() {
-  const [bundleDir, planPath, browserList = "chromium,firefox,webkit"] = process.argv.slice(2);
+  const [bundleDir, planPath, browserList = "chromium,firefox,webkit", coverageOption = "coverage"] =
+    process.argv.slice(2);
   if (!bundleDir || !planPath) {
-    console.error("usage: mochi_test_runner.cjs <bundle-dir> <test-plan.json> [browsers]");
+    console.error("usage: mochi_test_runner.cjs <bundle-dir> <test-plan.json> [browsers] [coverage|no-coverage]");
     process.exitCode = 2;
     return;
   }
+  const coverageEnabled = coverageOption !== "no-coverage";
   const plan = JSON.parse(fs.readFileSync(planPath, "utf8"));
   const server = http.createServer((request, response) => {
     const pathname = decodeURIComponent((request.url || "/").split("?")[0]);
@@ -743,7 +809,7 @@ async function main() {
       try {
         for (const testCase of plan.tests || []) {
           try {
-            await runCase(browser, browserName, baseUrl, testCase);
+            await runCase(browser, browserName, baseUrl, testCase, { coverage: coverageEnabled });
           } catch (error) {
             failed = true;
             console.error(`FAIL [${browserName}] ${testCase.name}: ${error.message}`);

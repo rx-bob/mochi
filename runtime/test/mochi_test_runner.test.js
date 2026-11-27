@@ -53,7 +53,7 @@ test("browser runner reports invalid test paths at the calling Ruby line", () =>
 });
 
 const { EventEmitter } = require("node:events");
-const { collectDiagnostics, assertDiagnostics } = require("../../e2e/mochi_test_runner.cjs");
+const { collectDiagnostics, assertDiagnostics, runCase } = require("../../e2e/mochi_test_runner.cjs");
 
 function diagnosticPage() {
   const page = new EventEmitter();
@@ -113,6 +113,123 @@ test("runner labels setup failures and closes the page even before navigation", 
     name: "setup", ruby_file: "scenario_test.rb", line: 6, steps: [],
   }), /scenario_test\.rb:6: controlled setup failure/);
   assert.equal(closed, true);
+});
+
+function coveragePage({ coverage = null, drainError = null } = {}) {
+  const page = new EventEmitter();
+  const initScripts = [];
+  const evaluations = [];
+  const actions = [];
+  let closed = false;
+  page.addInitScript = async (fn) => {
+    actions.push("init");
+    initScripts.push(fn);
+  };
+  page.goto = async () => { actions.push("goto"); };
+  page.waitForFunction = async () => {};
+  page.evaluate = async (fn) => {
+    evaluations.push(fn);
+    const source = String(fn);
+    if (source.includes("takeCoverage")) {
+      if (drainError) throw drainError;
+      return coverage;
+    }
+    if (source.includes("__mochiTestErrors")) return [];
+    return undefined;
+  };
+  page.close = async () => { closed = true; };
+  return {
+    driver: { newPage: async () => page },
+    initScripts,
+    evaluations,
+    actions,
+    closed: () => closed,
+  };
+}
+
+test("runner enables coverage before navigation and drains it once per test", async () => {
+  const drained = {
+    enabled: true,
+    events: [{ kind: "mount", component: "MyCounter", tag: "my-counter" }],
+    packages: [],
+    truncated: false,
+  };
+  const harness = coveragePage({ coverage: drained });
+  const result = await runCase(harness.driver, "chromium", "http://127.0.0.1", {
+    name: "coverage pass", ruby_file: "coverage_test.rb", line: 3, steps: [],
+  }, { coverage: true });
+
+  assert.equal(result.status, "passed");
+  assert.equal(Number.isInteger(result.duration_ms), true);
+  assert.deepEqual(result.coverage, drained);
+  assert.equal(harness.initScripts.length, 2);
+  assert.equal(harness.actions.indexOf("goto") > harness.actions.indexOf("init"), true);
+
+  const previous = globalThis.window;
+  globalThis.window = {};
+  try {
+    harness.initScripts[0]();
+    assert.equal(globalThis.window.__MOCHI_COVERAGE__, true);
+  } finally {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  }
+
+  assert.equal(harness.evaluations.filter(fn => String(fn).includes("takeCoverage")).length, 1);
+  assert.equal(harness.closed(), true);
+});
+
+test("runner omits coverage setup and drain when disabled", async () => {
+  const harness = coveragePage();
+  const result = await runCase(harness.driver, "chromium", "http://127.0.0.1", {
+    name: "coverage disabled", ruby_file: "coverage_test.rb", line: 5, steps: [],
+  }, { coverage: false });
+
+  assert.equal(result.status, "passed");
+  assert.equal(result.coverage, null);
+  assert.equal(harness.initScripts.length, 1);
+  assert.equal(String(harness.initScripts[0]).includes("__mochiTestErrors"), true);
+  assert.equal(harness.evaluations.some(fn => String(fn).includes("takeCoverage")), false);
+  assert.equal(harness.closed(), true);
+});
+
+test("runner keeps partial coverage when a step fails", async () => {
+  const partial = {
+    enabled: true,
+    events: [{ kind: "handler", component: "MyCounter", method: "increment" }],
+    packages: [],
+    truncated: false,
+  };
+  const harness = coveragePage({ coverage: partial });
+  let failure = null;
+  try {
+    await runCase(harness.driver, "chromium", "http://127.0.0.1", {
+      name: "coverage failure",
+      ruby_file: "coverage_test.rb",
+      line: 7,
+      steps: [{ operation: "unsupported", ruby_file: "coverage_test.rb", line: 7 }],
+    }, { coverage: true });
+  } catch (error) {
+    failure = error;
+  }
+
+  assert.match(failure.message, /coverage_test\.rb:7: unsupported Ruby test operation 'unsupported'/);
+  assert.equal(failure.result.status, "failed");
+  assert.deepEqual(failure.result.coverage, partial);
+  assert.equal(harness.closed(), true);
+});
+
+test("runner reports an explicit empty coverage warning when the drain fails", async () => {
+  const harness = coveragePage({ drainError: new Error("Target crashed") });
+  const result = await runCase(harness.driver, "chromium", "http://127.0.0.1", {
+    name: "coverage crash", ruby_file: "coverage_test.rb", line: 9, steps: [],
+  }, { coverage: true });
+
+  assert.equal(result.status, "passed");
+  assert.equal(result.coverage.enabled, true);
+  assert.deepEqual(result.coverage.events, []);
+  assert.match(result.coverage.warning, /coverage drain failed: Target crashed/);
+  assert.equal(harness.closed(), true);
 });
 
 test("driver errors keep one authored location rather than repeated prefixes", () => {

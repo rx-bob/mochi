@@ -7,8 +7,9 @@ require "./installation_paths"
 class RubyTestRunner
   RECORDER_SOURCE = {{ read_file("#{__DIR__}/../../../runtime/test/mochi_test_recorder.rb") }}
   BROWSER_RUNNER  = {{ read_file("#{__DIR__}/../../../e2e/mochi_test_runner.cjs") }}
+  COVERAGE_HELPER = {{ read_file("#{__DIR__}/../../../e2e/mochi_coverage.cjs") }}
 
-  def run(project_path : String, browsers = "chromium,firefox,webkit", test_file : String? = nil) : Int32
+  def run(project_path : String, browsers = "chromium,firefox,webkit", test_file : String? = nil, coverage : Bool = true) : Int32
     selected = browsers == "all" ? %w[chromium firefox webkit] : browsers.split(",").map(&.strip)
     unless !selected.empty? && selected.uniq == selected && (selected - %w[chromium firefox webkit]).empty?
       STDERR.puts "mochi test: unsupported browser selection '#{browsers}'; choose chromium, firefox, webkit, or all"
@@ -43,11 +44,13 @@ class RubyTestRunner
     bundle_dir = File.join(workspace, "bundle")
     plan_path = File.join(workspace, "test-plan.json")
     runner_path = File.join(workspace, "mochi_test_runner.cjs")
+    coverage_path = File.join(workspace, "mochi_coverage.cjs")
     FileUtils.mkdir_p(stage_dir)
 
     begin
       stage_project(project_root, stage_dir)
       File.write(runner_path, BROWSER_RUNNER)
+      File.write(coverage_path, COVERAGE_HELPER)
 
       recorder_args = ["-e", RECORDER_SOURCE, test_dir, plan_path]
       recorder_args << test_file if test_file
@@ -63,7 +66,7 @@ class RubyTestRunner
       Dir.cd(workspace) do
         # Test bundles carry the component coverage inventory. Ordinary
         # `mochi -i` builds leave their descriptors unchanged.
-        BuildMain.new.build(stage_dir, bundle_dir, false, false, coverage: true)
+        BuildMain.new.build(stage_dir, bundle_dir, false, false, coverage: coverage)
       end
 
       File.write(File.join(bundle_dir, "index.html"), <<-HTML)
@@ -75,7 +78,7 @@ class RubyTestRunner
       env = {"NODE_PATH" => node_modules}
       browser_status = Process.run(
         command: "node",
-        args: [runner_path, bundle_dir, plan_path, selected.join(",")],
+        args: [runner_path, bundle_dir, plan_path, selected.join(","), coverage ? "coverage" : "no-coverage"],
         chdir: workspace,
         env: env,
         output: STDOUT,

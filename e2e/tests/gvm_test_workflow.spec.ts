@@ -75,7 +75,7 @@ test("Ruby runner consumes a matching error then permits later valid interaction
   ]);
   const observed = await diagnosticBrowser(browser, "click");
   await withCompiledProject(fixture, async baseURL => {
-    expect(await runCase(observed.driver, browserName, baseURL, scenario)).toBe(true);
+    expect((await runCase(observed.driver, browserName, baseURL, scenario)).status).toBe("passed");
     expect(observed.closed()).toBe(true);
   }, "");
 });
@@ -85,7 +85,7 @@ test("Ruby runner matches a rejected mount and consumes all diagnostic channels"
     'expect_error "ProbeRoot#missing_mount_method: unknown method"', 'mount "probe-root"', 'unmount',
   ]);
   await withCompiledProject(path.join(fixture, "probes/runner-mount-error"), async baseURL => {
-    expect(await runCase(browser, browserName, baseURL, scenario)).toBe(true);
+    expect((await runCase(browser, browserName, baseURL, scenario)).status).toBe("passed");
   }, "");
 });
 
@@ -114,7 +114,7 @@ test("Ruby wait_for waits for one lazily mounted child without waiting on unrela
     return page;
   } };
   await withCompiledProject(fixture, async baseURL => {
-    expect(await runCase(driver, browserName, baseURL, scenario)).toBe(true);
+    expect((await runCase(driver, browserName, baseURL, scenario)).status).toBe("passed");
     expect(delayed).toBe(true);
   }, "");
 });
