@@ -9,14 +9,19 @@ const compiler = path.join(repoRoot, "compiler", "mochi");
 const fixture = path.join(__dirname, "..", "fixtures", "framework_contracts");
 
 export function runRubyProject(fixture: string, browserName: string, testFile?: string): string {
-  // mochi test owns staging, compilation, serving, and cleanup. It never writes
-  // a bundle into the authored fixture project.
+  // mochi test writes its coverage artifact into the project root. Run against
+  // a temporary copy so checked-in fixtures stay clean.
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), "mochi-ruby-project-"));
   try {
-    return execFileSync(compiler, ["test", "-i", fixture, `--browsers=${browserName}`,
+    fs.cpSync(fixture, project, { recursive: true });
+    fs.rmSync(path.join(project, "coverage"), { recursive: true, force: true });
+    return execFileSync(compiler, ["test", "-i", project, `--browsers=${browserName}`,
       ...(testFile ? [`--test-file=${testFile}`] : [])],
       { cwd: repoRoot, encoding: "utf8", stdio: "pipe" });
   } catch (error: any) {
     throw new Error([error.stderr, error.stdout, error.message].filter(Boolean).join("\n"));
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
   }
 }
 

@@ -20,6 +20,7 @@ describe Initializer do
       lint_config = File.read(File.join(project, ".mochi-lint.yml"))
       index = File.read(File.join(project, "index.html"))
       readme = File.read(File.join(project, "README.md"))
+      gitignore = File.read(File.join(project, ".gitignore"))
       example = File.read(File.join(project, "test", "counter_test.rb"))
 
       taskfile.should contain("mochi test -i")
@@ -62,6 +63,7 @@ describe Initializer do
       readme.should contain(">>>")
       readme.should contain("npx playwright install")
       readme.should contain("No app-authored JavaScript is needed")
+      gitignore.should eq "coverage/\n"
       example.should contain("Mochi::Test.test")
       example.should contain("assert_text")
 
@@ -122,6 +124,24 @@ describe Initializer do
       check_commands = taskfile.split("check:", 2)[1]
       check_commands.index("task: lint").not_nil!.should be < check_commands.index("task: test").not_nil!
       taskfile.split("build:", 2)[1].split("lint:", 2)[0].should_not contain("mochi lint")
+    ensure
+      FileUtils.rm_rf(root)
+    end
+  end
+
+  it "appends coverage/ to an existing gitignore once without losing prior entries" do
+    root = File.join(Dir.tempdir, "mochi_initializer_gitignore_#{Random.rand(1_000_000)}")
+    Dir.mkdir_p(root)
+
+    begin
+      gitignore = File.join(root, ".gitignore")
+      File.write(gitignore, "# keep this\nbuild/")
+
+      2.times { Initializer.ensure_gitignore(root) }
+
+      content = File.read(gitignore)
+      content.should eq "# keep this\nbuild/\ncoverage/\n"
+      content.scan("coverage/").size.should eq 1
     ensure
       FileUtils.rm_rf(root)
     end

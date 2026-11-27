@@ -2,6 +2,8 @@ require "file_utils"
 require "./generated/builtins/my_counter_rb"
 
 class Initializer
+  COVERAGE_GITIGNORE_ENTRIES = ["coverage", "coverage/", "/coverage", "/coverage/"]
+
   def initialize(project_name : String)
     puts "Init '#{project_name}'"
 
@@ -24,7 +26,18 @@ class Initializer
       File.write("#{proj_path}/README.md", generate_readme)
       File.write("#{src_path}/MyCounter.rb", generate_my_first_mochi_component)
       File.write("#{test_path}/counter_test.rb", generate_counter_test)
+      Initializer.ensure_gitignore(proj_path)
     end
+  end
+
+  def self.ensure_gitignore(project_path : String) : Nil
+    path = File.join(project_path, ".gitignore")
+    content = File.exists?(path) ? File.read(path) : ""
+    entries = content.lines.map(&.strip)
+    return if entries.any? { |line| !line.starts_with?('#') && COVERAGE_GITIGNORE_ENTRIES.includes?(line) }
+
+    content += "\n" unless content.empty? || content.ends_with?("\n")
+    File.write(path, "#{content}coverage/\n")
   end
 
   def generate_taskfile : String

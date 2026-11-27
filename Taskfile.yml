@@ -173,9 +173,11 @@ tasks:
     deps:
       - build
     cmds:
+      - node scripts/check_e2e_worktree.cjs begin
       - task: framework:feedback
       - '{{.EMCC_CONFIG}} && cd e2e && npx playwright test tests/gvm_counter.spec.ts tests/gvm_emit_fetch.spec.ts tests/gvm_row_capacity.spec.ts tests/gvm_framework_standalone.spec.ts tests/gvm_drag_file_contracts.spec.ts tests/gvm_pointer_contracts.spec.ts tests/gvm_ui_contracts.spec.ts tests/gvm_ui_capacity_lifecycle.spec.ts tests/gvm_computed.spec.ts tests/gvm_test_workflow.spec.ts tests/gvm_capacity_boundaries.spec.ts --reporter=line'
       - '{{.EMCC_CONFIG}} && cd e2e && npx playwright test tests/gvm_asset_paths.spec.ts tests/gvm_install_workflow.spec.ts tests/gvm_evolved_features.spec.ts --grep-invert "Cowboy integration" --reporter=line'
+      - node scripts/check_e2e_worktree.cjs check
 
   framework:feedback:
     desc: Run portable feedback composition regressions in all browsers
@@ -220,9 +222,9 @@ tasks:
         MOCHI_FRONTEND_DIR="$frontend_dir" npx playwright test tests/gvm_evolved_features.spec.ts --grep "Cowboy integration" --reporter=line
 
   compile-time:test:
-    desc: Verify the compile-time gate rejects an over-limit compiler invocation
+    desc: Verify compile-time and framework e2e worktree guards reject regressions
     cmds:
-      - node --test scripts/compile_time_gate.test.cjs
+      - node --test scripts/compile_time_gate.test.cjs scripts/check_e2e_worktree.test.cjs
 
   compile-time:
     desc: Gate representative cold, warm, and edited application builds below one second
