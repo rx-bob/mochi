@@ -8,20 +8,39 @@ const repoRoot = path.resolve(__dirname, "..", "..");
 const compiler = path.join(repoRoot, "compiler", "mochi");
 const fixture = path.join(__dirname, "..", "fixtures", "framework_contracts");
 
-export function runRubyProject(fixture: string, browserName: string, testFile?: string): string {
+export type RunRubyProjectOptions = {
+  coverage?: boolean;
+  prepareProject?: (projectDir: string) => void;
+  inspectProject?: (projectDir: string) => void;
+};
+
+export function runRubyProject(
+  fixture: string,
+  browserName: string,
+  testFile?: string,
+  options: RunRubyProjectOptions = {},
+): string {
   // mochi test writes its coverage artifact into the project root. Run against
   // a temporary copy so checked-in fixtures stay clean.
   const project = fs.mkdtempSync(path.join(os.tmpdir(), "mochi-ruby-project-"));
   try {
     fs.cpSync(fixture, project, { recursive: true });
     fs.rmSync(path.join(project, "coverage"), { recursive: true, force: true });
-    return execFileSync(compiler, ["test", "-i", project, `--browsers=${browserName}`,
-      ...(testFile ? [`--test-file=${testFile}`] : [])],
-      { cwd: repoRoot, encoding: "utf8", stdio: "pipe" });
-  } catch (error: any) {
-    throw new Error([error.stderr, error.stdout, error.message].filter(Boolean).join("\n"));
+    options.prepareProject?.(project);
+    try {
+      return execFileSync(compiler, ["test", "-i", project, `--browsers=${browserName}`,
+        ...(testFile ? [`--test-file=${testFile}`] : []),
+        ...(options.coverage === false ? ["--no-coverage"] : [])],
+        { cwd: repoRoot, encoding: "utf8", stdio: "pipe" });
+    } catch (error: any) {
+      throw new Error([error.stderr, error.stdout, error.message].filter(Boolean).join("\n"));
+    }
   } finally {
-    fs.rmSync(project, { recursive: true, force: true });
+    try {
+      options.inspectProject?.(project);
+    } finally {
+      fs.rmSync(project, { recursive: true, force: true });
+    }
   }
 }
 

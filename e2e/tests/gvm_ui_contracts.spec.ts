@@ -504,6 +504,7 @@ const rubySuites: Record<string, string> = {
   "dialog_test.rb": "@ui-form",
   "nested_form_test.rb": "@ui-form",
   "binding_actions_test.rb": "@ui-form",
+  "coverage_test.rb": "@ui-form",
 };
 for (const file of fs.readdirSync(path.join(fixture, "test"), { recursive: true }).map(String).sort()
   .filter(file => file.endsWith("_test.rb"))) {
