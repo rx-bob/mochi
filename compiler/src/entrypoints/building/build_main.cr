@@ -164,6 +164,7 @@ class BuildMain
     output_dir : String,
     with_tc : Bool,
     keep_granular_build_artifacts : Bool,
+    coverage : Bool = false,
     capacity_config_path : String? = nil,
   )
     start_time = Time.monotonic.total_nanoseconds.to_u64
@@ -216,7 +217,8 @@ class BuildMain
       print_separator
       transpiler = Compiler.new(
         verbose: ENV["MOCHI_VERBOSE_BUILD"]? == "1",
-        capacity_config_path: capacity_config_path
+        capacity_config_path: capacity_config_path,
+        coverage: coverage
       )
       puts "5. Transpiling Mochi Components"
 

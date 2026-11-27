@@ -61,7 +61,9 @@ class RubyTestRunner
       return status.exit_code unless status.success?
 
       Dir.cd(workspace) do
-        BuildMain.new.build(stage_dir, bundle_dir, false, false)
+        # Test bundles carry the component coverage inventory. Ordinary
+        # `mochi -i` builds leave their descriptors unchanged.
+        BuildMain.new.build(stage_dir, bundle_dir, false, false, coverage: true)
       end
 
       File.write(File.join(bundle_dir, "index.html"), <<-HTML)

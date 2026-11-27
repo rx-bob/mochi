@@ -395,6 +395,61 @@ describe MrbcCompiler do
     end
   end
 
+  it "writes coverage inventory only into test-build descriptors" do
+    dir = File.join(Dir.tempdir, "mochi_mrbc_coverage_spec_#{Random.rand(1_000_000)}")
+    Dir.mkdir_p(dir)
+
+    begin
+      mrbc = File.join(dir, "fake_mrbc")
+      wasm = File.join(dir, "source.wasm")
+      js = File.join(dir, "source.js")
+      loader = File.join(dir, "mochi-loader.js")
+      stripped_source_path = File.join(dir, "stripped.rb")
+      production_output = File.join(dir, "production")
+      test_output = File.join(dir, "test-build")
+
+      write_fake_mrbc(mrbc, stripped_source_path)
+      File.write(wasm, "WASM")
+      File.write(wasm.sub(/\.wasm\z/, ".capacity.json"), CapacityConfig.default.profile_json)
+      File.write(js, "JS")
+      File.write(loader, "LOADER")
+
+      component = build_mrbc_fixture(dir)
+
+      production = MrbcCompiler.new(mrbc_path: mrbc, wasm_source: wasm, loader_source: loader)
+      production.compile([component], production_output)
+
+      test_build = MrbcCompiler.new(
+        mrbc_path: mrbc,
+        wasm_source: wasm,
+        loader_source: loader,
+        coverage: true
+      )
+      test_build.compile_graph([component], test_output, [] of PreludeSource)
+
+      production_descriptor = JSON.parse(
+        File.read(File.join(production_output, "components", "my-counter.json"))
+      ).as_h
+      production_descriptor.has_key?("coverage").should be_false
+
+      test_descriptor = JSON.parse(
+        File.read(File.join(test_output, "components", "my-counter.json"))
+      ).as_h
+      coverage = test_descriptor["coverage"].as_h
+      coverage["schema_version"].as_i.should eq(1)
+      coverage["units"].as_a.should be_empty
+
+      test_descriptor.delete("coverage")
+      test_descriptor.should eq(production_descriptor)
+
+      File.read(File.join(production_output, "mochi-manifest.json")).should eq(
+        File.read(File.join(test_output, "mochi-manifest.json"))
+      )
+    ensure
+      FileUtils.rm_rf(dir)
+    end
+  end
+
   it "omits unused Ruby packages and optional capabilities from the manifest" do
     dir = File.join(Dir.tempdir, "mochi_mrbc_package_spec_#{Random.rand(1_000_000)}")
     Dir.mkdir_p(dir)

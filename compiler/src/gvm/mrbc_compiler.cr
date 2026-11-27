@@ -17,6 +17,9 @@ class MrbcCompiler
   RITE_HEADER     = "RITE0400\u0000\u0000"
   COMPONENTS_DIR  = "components"
   COMPILE_WORKERS = 4
+  # Coverage descriptors are additive test-build data. The bundle schema
+  # version stays unchanged because production descriptors omit this key.
+  COVERAGE_SCHEMA_VERSION = 1
 
   @capacity_artifacts : CapacityArtifactBuilder::Artifacts?
 
@@ -42,6 +45,7 @@ class MrbcCompiler
     @format_host_source : String? = ENV["MOCHI_FORMAT_HOST"]?,
     @host_adapter_sources : Hash(String, String)? = nil,
     capacity_config_path : String? = nil,
+    @coverage : Bool = false,
   )
     @capacity_config = capacity_config_path ? CapacityConfig.read(capacity_config_path) : CapacityConfig.default
     @capacity_artifacts = nil
@@ -87,7 +91,8 @@ class MrbcCompiler
       format_host,
       [] of String,
       nil,
-      legacy_prelude: !prelude_sources.empty?
+      legacy_prelude: !prelude_sources.empty?,
+      coverage: false
     )
   end
 
@@ -101,6 +106,7 @@ class MrbcCompiler
     search_roots : Array(String) = [] of String,
     project_root : String? = nil,
     legacy_prelude : Bool = false,
+    coverage : Bool = @coverage,
   ) : Nil
     @chi_paths.clear
     @helper_chi_paths.clear
@@ -183,7 +189,7 @@ class MrbcCompiler
     end
     @chi_paths = compiled_paths[package_count, sorted_components.size]
     sorted_components.each do |component|
-      write_component_descriptor(component.manifest, output_dir)
+      write_component_descriptor(component.manifest, output_dir, coverage)
     end
     if @capacity_config.fingerprint != CapacityConfig.default.fingerprint
       gvm_root = InstallationPaths.new.gvm_root || raise("Mochi setup: GVM source not found for custom capacity build")
@@ -664,16 +670,16 @@ class MrbcCompiler
     end
   end
 
-  private def write_component_descriptor(manifest : ComponentManifest, output_dir : String) : Nil
+  private def write_component_descriptor(manifest : ComponentManifest, output_dir : String, coverage : Bool) : Nil
     path = File.join(output_dir, component_descriptor_file(manifest.tag_name))
-    File.write(path, build_component_descriptor_json(manifest))
+    File.write(path, build_component_descriptor_json(manifest, coverage))
   end
 
-  private def build_component_descriptor_json(manifest : ComponentManifest) : String
+  private def build_component_descriptor_json(manifest : ComponentManifest, coverage : Bool) : String
     JSON.build do |json|
       json.object do
         json.field "schema_version", MochiPackaging::SCHEMA_VERSION
-        write_component_fields(json, manifest)
+        write_component_fields(json, manifest, coverage)
       end
     end
   end
@@ -739,7 +745,7 @@ class MrbcCompiler
     end
   end
 
-  private def write_component_fields(json : JSON::Builder, manifest : ComponentManifest) : Nil
+  private def write_component_fields(json : JSON::Builder, manifest : ComponentManifest, coverage : Bool) : Nil
     json.field "tag_name", manifest.tag_name
     json.field "class_name", manifest.class_name
     json.field "chi_file", manifest.chi_file
@@ -811,6 +817,21 @@ class MrbcCompiler
 
     write_bindings(json, manifest.bindings)
     write_events(json, manifest.events)
+    write_coverage(json) if coverage
+  end
+
+  # Test-build inventory lives in the descriptor so the runner can read every
+  # unit without mounting a component. Ordinary builds omit the key entirely.
+  private def write_coverage(json : JSON::Builder) : Nil
+    json.field "coverage" do
+      json.object do
+        json.field "schema_version", COVERAGE_SCHEMA_VERSION
+        json.field "units" do
+          json.array do
+          end
+        end
+      end
+    end
   end
 
   private def write_prop(json : JSON::Builder, prop : PropDescriptor, fallback_file : String?) : Nil

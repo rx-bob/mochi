@@ -221,7 +221,7 @@ else
       output_dir,
       with_tc,
       keep_granular_build_artifacts,
-      capacity_config_path,
+      capacity_config_path: capacity_config_path,
     )
   end
 end

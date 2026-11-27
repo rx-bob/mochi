@@ -31,7 +31,11 @@ class Compiler
   @ruby_parser : TreeSitter::RubyParser
   @verbose : Bool
 
-  def initialize(@verbose : Bool = false, @capacity_config_path : String? = nil)
+  def initialize(
+    @verbose : Bool = false,
+    @capacity_config_path : String? = nil,
+    @coverage : Bool = false,
+  )
     @ruby_parser = TreeSitter::RubyParser.new
   end
 
@@ -108,7 +112,10 @@ class Compiler
                 end
 
     trace_slice(trace, "EmitBytecode", sequence_id) do
-      compiler = MrbcCompiler.new(capacity_config_path: @capacity_config_path)
+      compiler = MrbcCompiler.new(
+        capacity_config_path: @capacity_config_path,
+        coverage: @coverage
+      )
       compiler.compile_graph(
         components,
         output_dir,
