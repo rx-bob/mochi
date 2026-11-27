@@ -1842,6 +1842,30 @@ test("package dependencies load on first use once for concurrent instances", asy
   assert.equal(log.loads.length, 2);
 });
 
+test("coverage records loaded non-component packages", async () => {
+  const component = { ...COMPONENT, package: "component:lazy-dependent" };
+  const base = manifest([component], undefined, undefined);
+  base.packages = {
+    "component:lazy-dependent": {
+      kind: "component",
+      file: "components/my-counter.chi",
+      dependencies: ["ruby:lazy-dep"],
+    },
+    "ruby:lazy-dep": {
+      kind: "ruby",
+      file: "components/ruby-lazy-dep.chi",
+      dependencies: [],
+    },
+  };
+  const { loader } = await setup([component], { manifest: base, coverage: true });
+
+  const element = document.createElement("my-counter");
+  document.body.appendChild(element);
+  await element._mochiReady;
+
+  assert.deepEqual(loader.takeCoverage().packages, ["ruby:lazy-dep"]);
+});
+
 test("formatting capability host is read from the versioned capabilities map", async () => {
   const component = { ...FORMAT_COMPONENT };
   const base = manifest([component], undefined, undefined);

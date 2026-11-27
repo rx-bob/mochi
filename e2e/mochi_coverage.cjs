@@ -682,14 +682,58 @@ function reportPackagesFrom(value) {
   const packages = new Map();
   if (!Array.isArray(value)) return [];
   for (const entry of value) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-    if (typeof entry.id !== "string" || entry.id.length === 0) continue;
-    packages.set(entry.id, {
-      id: entry.id,
-      kind: typeof entry.kind === "string" && entry.kind ? entry.kind : "unknown",
-    });
+    const id = typeof entry === "string"
+      ? entry
+      : (entry && typeof entry === "object" && !Array.isArray(entry) ? entry.id : null);
+    if (typeof id !== "string" || id.length === 0) continue;
+    const kind = entry && typeof entry === "object" && !Array.isArray(entry) &&
+      typeof entry.kind === "string" && entry.kind
+      ? entry.kind
+      : (id.startsWith("capability:") ? "capability" : (id.startsWith("ruby:") ? "ruby" : "unknown"));
+    packages.set(id, { id, kind });
   }
   return [...packages.values()].sort((left, right) => compareText(left.id, right.id));
+}
+
+function formatCoverageSummary(report, options = {}) {
+  if (!report || options.coverage === false) return "";
+  if (!report.union || !Array.isArray(report.engines)) return "";
+  const packages = Array.isArray(report.packages) ? report.packages : [];
+  const line = (label, value) => `  ${label.padEnd(13)}${value}`;
+  const union = report.union;
+  const engineCount = report.engines.length;
+  const lines = [
+    report.partial_run ? "Partial coverage (behavioral)" : "Coverage (behavioral)",
+    line("tests", `${union.tests.passed} passed, ${union.tests.failed} failed ` +
+      `(${engineCount} ${engineCount === 1 ? "engine" : "engines"}, ${summaryDuration(union.duration_ms)})`),
+    line("exercised", `${union.exercised.units}/${union.exercised.total} units (${union.exercised.percent}%)`),
+    line("asserted", `${union.asserted.units}/${union.asserted.total} units (${union.asserted.percent}%)`),
+  ];
+  for (const engine of report.engines) {
+    lines.push(line(engine.engine,
+      `${engine.exercised.units}/${engine.exercised.total} / ${engine.asserted.units}/${engine.asserted.total}`));
+  }
+  if (options.inventory && options.inventory.byId) {
+    const exercised = new Set(union.exercised.ids || []);
+    const gaps = Object.keys(options.inventory.byId)
+      .filter((id) => !exercised.has(id))
+      .sort(compareText)
+      .slice(0, 5);
+    if (gaps.length > 0) {
+      lines.push(line("top gaps", gaps.map((id) => id.replace(/^component:/, "")).join(", ")));
+    }
+  }
+  if (packages.length > 0) {
+    lines.push(line("batteries", packages.map((activity) => activity.id).join(", ")));
+  }
+  if (typeof options.reportPath === "string" && options.reportPath.length > 0) {
+    lines.push(line("report", options.reportPath));
+  }
+  return lines.join("\n");
+}
+
+function summaryDuration(value) {
+  return `${(nonNegativeInteger(value) / 1000).toFixed(1)}s`;
 }
 
 function nonNegativeInteger(value) {
@@ -781,6 +825,7 @@ module.exports = {
   resolveCoverage,
   resolveAssertions,
   buildCoverageReport,
+  formatCoverageSummary,
   joinKey,
   emptyCounts,
   CoverageInventoryError,

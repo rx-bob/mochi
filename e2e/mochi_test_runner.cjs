@@ -818,18 +818,21 @@ async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
 }
 
 async function main() {
-  const [bundleDir, planPath, browserList = "chromium,firefox,webkit", coverageOption = "coverage"] =
-    process.argv.slice(2);
+  const [bundleDir, planPath, browserList = "chromium,firefox,webkit", coverageOption = "coverage",
+    partialOption = "full"] = process.argv.slice(2);
   if (!bundleDir || !planPath) {
-    console.error("usage: mochi_test_runner.cjs <bundle-dir> <test-plan.json> [browsers] [coverage|no-coverage]");
+    console.error("usage: mochi_test_runner.cjs <bundle-dir> <test-plan.json> [browsers] " +
+      "[coverage|no-coverage] [full|partial]");
     process.exitCode = 2;
     return;
   }
   const coverageEnabled = coverageOption !== "no-coverage";
+  const partialRun = partialOption === "partial";
   const plan = JSON.parse(fs.readFileSync(planPath, "utf8"));
+  let inventory = null;
   if (coverageEnabled) {
     try {
-      coverageHelper.buildInventory(bundleDir);
+      inventory = coverageHelper.buildInventory(bundleDir);
     } catch (error) {
       const message = error.message || String(error);
       console.error(message);
@@ -861,6 +864,7 @@ async function main() {
   });
 
   let failed = false;
+  const coverageRecords = [];
   try {
     await new Promise((resolve, reject) => {
       server.once("error", reject);
@@ -880,11 +884,26 @@ async function main() {
       }
       try {
         for (const testCase of plan.tests || []) {
+          let result = null;
           try {
-            await runCase(browser, browserName, baseUrl, testCase, { coverage: coverageEnabled });
+            result = await runCase(browser, browserName, baseUrl, testCase, { coverage: coverageEnabled });
           } catch (error) {
             failed = true;
+            result = error.result || null;
             console.error(`FAIL [${browserName}] ${testCase.name}: ${error.message}`);
+          }
+          if (coverageEnabled) {
+            coverageRecords.push({
+              engine: browserName,
+              test: {
+                name: testCase.name,
+                file: testCase.ruby_file || "",
+                line: testCase.line || 0,
+              },
+              status: result && result.status === "passed" ? "passed" : "failed",
+              duration_ms: result ? result.duration_ms : 0,
+              coverage: result ? result.coverage : null,
+            });
           }
         }
       } finally {
@@ -893,6 +912,14 @@ async function main() {
     }
   } finally {
     if (server.listening) await new Promise((resolve) => server.close(resolve));
+  }
+  if (coverageEnabled && inventory) {
+    const report = coverageHelper.buildCoverageReport(inventory, {
+      partial_run: partialRun,
+      records: coverageRecords,
+    });
+    const summary = coverageHelper.formatCoverageSummary(report, { inventory });
+    if (summary) console.log(summary);
   }
   if (failed) process.exitCode = 1;
 }

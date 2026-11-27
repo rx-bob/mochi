@@ -2750,12 +2750,19 @@
         if (!capability.host) return null;
         return loadRuntime(manifest, manifestUrl).then(function (module) {
           return loadHostAdapter(module, name, capability, manifest, manifestUrl, name);
+        }).then(function (result) {
+          recordLoadedCoveragePackage(id, descriptor);
+          return result;
         });
       }
       if (!descriptor.file) {
         throw new Error("mochi-loader: package '" + id + "' has no bytecode file");
       }
-      return loadIrepUrl(chiUrl(descriptor.file, manifestUrl), id, manifest, manifestUrl);
+      return loadIrepUrl(chiUrl(descriptor.file, manifestUrl), id, manifest, manifestUrl)
+        .then(function (result) {
+          recordLoadedCoveragePackage(id, descriptor);
+          return result;
+        });
     });
   }
 
@@ -6063,6 +6070,11 @@
     if (!event) return;
     coverage.seen.add(key);
     coverage.events.push(event);
+  }
+
+  function recordLoadedCoveragePackage(id, descriptor) {
+    if (!state.coverage || !descriptor || descriptor.kind === "component") return;
+    state.coverage.packages.add(id);
   }
 
   function recordDeclaredChildEvent(component, eventName) {

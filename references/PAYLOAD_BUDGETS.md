@@ -57,13 +57,13 @@ WASM from the current shared worktree:
 
 | Set | Raw bytes | Gzip bytes | Files |
 | --- | ---: | ---: | ---: |
-| Core runtime | 438,007 | 133,482 | 3 |
-| Minimal initial | 441,685 | 135,187 | 7 |
-| Feature initial | 442,497 | 135,374 | 7 |
+| Core runtime | 438,430 | 133,577 | 3 |
+| Minimal initial | 442,108 | 135,282 | 7 |
+| Feature initial | 442,920 | 135,469 | 7 |
 | Later feature load | 15,281 | 4,821 | 4 |
-| Feature total | 457,778 | 140,195 | 11 |
-| Network initial | 446,820 | 136,685 | 8 |
-| Network total | 446,820 | 136,685 | 8 |
+| Feature total | 458,201 | 140,290 | 11 |
+| Network initial | 447,243 | 136,780 | 8 |
+| Network total | 447,243 | 136,780 | 8 |
 
 ### Behavioral coverage hooks (E2.S5)
 
@@ -78,7 +78,7 @@ reconciles a growing list while collection is disabled; it then requires an
 empty disabled drain.
 
 The enforced core ceiling before this refresh was 424,531 / 135,597. The
-current core measures 438,007 / 133,482, or **+13,476 / -2,115** against that
+core at E2.S5 measured 438,007 / 133,482, or **+13,476 / -2,115** against that
 ceiling. Coverage hooks account for 4,576 of the raw increase. The remaining
 8,900 raw bytes were already present in the shared core artifacts before this
 epic and are recorded here instead of being hidden in headroom. Core gzip is
@@ -89,6 +89,21 @@ WASM, JS glue, optional adapters, and optional packages are unchanged by this
 work. Coverage inventory is emitted only for test builds, so production
 descriptors do not grow: the minimal `components/my-counter.json` descriptor
 remains **1,359 raw / 609 gzip bytes**.
+
+### Package activity recording (E3.S6)
+
+Coverage package activity adds **423 raw / 95 gzip bytes** to the loader,
+from 243,072 / 51,724 to 243,495 / 51,819. A package id is added to the
+existing coverage set only after a non-component package loads successfully.
+Component packages are excluded. The write is behind the same
+`state.coverage` null guard as the other coverage hooks, so a run without
+`__MOCHI_COVERAGE__` does not allocate or record package activity. The loader
+test mounts a component with a Ruby dependency and requires the drained
+package list to contain that dependency while excluding the component package.
+
+The core and every core-containing fixture baseline increase by this exact
+loader delta. WASM, JS glue, descriptors, optional adapters, and optional
+packages are unchanged.
 
 ### Stable generated host bridge properties (Ruby reliability audit)
 

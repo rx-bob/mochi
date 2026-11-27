@@ -10,6 +10,7 @@ const {
   resolveCoverage,
   resolveAssertions,
   buildCoverageReport,
+  formatCoverageSummary,
   joinKey,
   CoverageInventoryError,
 } = require("../../e2e/mochi_coverage.cjs");
@@ -582,7 +583,7 @@ test("report aggregates overlapping engines against the inventory denominator", 
               { kind: "mount", component: "ChildBadge", tag: "child-badge", direct: false },
             ],
             assertions: { components: ["ChildBadge"], unattributed: 0, suite_only: 0 },
-            packages: [],
+            packages: ["ruby:lib/mochi_store.rb"],
             truncated: false,
           },
         }],
@@ -661,7 +662,10 @@ test("report aggregates overlapping engines against the inventory denominator", 
           asserted: 0,
         },
       ]);
-      assert.deepEqual(report.packages, [{ id: "ruby:lib/mochi_format.rb", kind: "ruby" }]);
+      assert.deepEqual(report.packages, [
+        { id: "ruby:lib/mochi_format.rb", kind: "ruby" },
+        { id: "ruby:lib/mochi_store.rb", kind: "ruby" },
+      ]);
       assert.equal(report.partial_run, false);
     },
   );
@@ -704,6 +708,123 @@ test("report preserves partial runs and failed tests through serialization", () 
       ]);
     },
   );
+});
+
+test("summary formats the union, engine, gaps, and battery activity", () => {
+  withBundle(
+    [
+      {
+        tag: "inspector-root",
+        className: "InspectorRoot",
+        package: "component:inspector-root",
+        units: [
+          unit("component:InspectorRoot#mount", "mount"),
+          unit("component:InspectorRoot#handler:export", "handler", { method: "export" }, 4),
+        ],
+      },
+      {
+        tag: "record-data",
+        className: "RecordData",
+        package: "component:record-data",
+        units: [
+          unit("component:RecordData#mount", "mount"),
+          unit("component:RecordData#template:branch:3", "branch", {
+            binding_id: 3,
+            branch_index: 0,
+          }, 8),
+        ],
+      },
+    ],
+    {},
+    (root) => {
+      const inventory = buildInventory(root);
+      const report = {
+        partial_run: false,
+        union: {
+          tests: { passed: 6, failed: 0 },
+          duration_ms: 8200,
+          exercised: {
+            units: 18,
+            total: 24,
+            percent: 75,
+            ids: ["component:InspectorRoot#mount", "component:RecordData#mount"],
+          },
+          asserted: { units: 11, total: 24, percent: 46, ids: [] },
+        },
+        engines: [{
+          engine: "chromium",
+          exercised: { units: 16, total: 24, percent: 67 },
+          asserted: { units: 9, total: 24, percent: 38 },
+        }],
+        packages: [
+          { id: "MochiFormat", kind: "ruby" },
+          { id: "MochiStore", kind: "ruby" },
+        ],
+      };
+
+      assert.equal(formatCoverageSummary(report, {
+        inventory,
+        reportPath: "coverage/mochi-coverage.json",
+      }), [
+        "Coverage (behavioral)",
+        "  tests        6 passed, 0 failed (1 engine, 8.2s)",
+        "  exercised    18/24 units (75%)",
+        "  asserted     11/24 units (46%)",
+        "  chromium     16/24 / 9/24",
+        "  top gaps     InspectorRoot#handler:export, RecordData#template:branch:3",
+        "  batteries    MochiFormat, MochiStore",
+        "  report       coverage/mochi-coverage.json",
+      ].join("\n"));
+    },
+  );
+});
+
+test("summary marks partial runs and stays silent when coverage is disabled", () => {
+  const report = {
+    partial_run: true,
+    union: {
+      tests: { passed: 1, failed: 0 },
+      duration_ms: 1200,
+      exercised: { units: 1, total: 2, percent: 50, ids: ["component:A#mount"] },
+      asserted: { units: 1, total: 2, percent: 50, ids: ["component:A#mount"] },
+    },
+    engines: [{
+      engine: "chromium",
+      exercised: { units: 1, total: 2, percent: 50 },
+      asserted: { units: 1, total: 2, percent: 50 },
+    }],
+    packages: [],
+  };
+
+  assert.match(formatCoverageSummary(report), /^Partial coverage \(behavioral\)\n/);
+  assert.equal(formatCoverageSummary(report, { coverage: false }), "");
+  assert.equal(formatCoverageSummary(null), "");
+});
+
+test("summary sorts top gaps and caps them at five", () => {
+  const report = {
+    partial_run: false,
+    union: {
+      tests: { passed: 1, failed: 0 },
+      duration_ms: 1000,
+      exercised: { units: 1, total: 8, percent: 13, ids: ["component:G#mount"] },
+      asserted: { units: 0, total: 8, percent: 0, ids: [] },
+    },
+    engines: [{
+      engine: "chromium",
+      exercised: { units: 1, total: 8, percent: 13 },
+      asserted: { units: 0, total: 8, percent: 0 },
+    }],
+    packages: [],
+  };
+  const inventory = {
+    byId: Object.fromEntries(["A", "B", "C", "D", "E", "F", "G"]
+      .map((name) => [`component:${name}#mount`, {}])),
+  };
+  const summary = formatCoverageSummary(report, { inventory });
+
+  assert.match(summary, /^  top gaps     A#mount, B#mount, C#mount, D#mount, E#mount$/m);
+  assert.doesNotMatch(summary, /F#mount/);
 });
 
 test("assertion resolver rejects a missing inventory", () => {
