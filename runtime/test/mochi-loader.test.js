@@ -627,6 +627,87 @@ test("coverage stays disabled unless the page opts in", async () => {
   });
 });
 
+test("coverage stays empty when disabled across mount, click, branch, and row activity", async () => {
+  const component = {
+    tag_name: "disabled-coverage-check",
+    class_name: "DisabledCoverageCheck",
+    chi_file: "disabled-coverage-check.chi",
+    html_template: [
+      '<button data-mochi-click="increment">Increment</button>',
+      "<!--if-anchor-0-->",
+      '<span class="separator"></span>',
+      "<!--each-anchor-1-->",
+    ].join(""),
+    css: "",
+    events: [{ path: [0], event: "click", method_sym: "increment", args: [] }],
+    bindings: [
+      {
+        id: 0,
+        path: [1],
+        kind: "cond",
+        attr_name: null,
+        template_text: "",
+        getter_sym: "__mochi_bind_0",
+        branches: [
+          { html_template: '<p class="a">A</p>', bindings: [], events: [] },
+          { html_template: '<p class="b">B</p>', bindings: [], events: [] },
+        ],
+      },
+      {
+        id: 1,
+        path: [3],
+        kind: "each",
+        attr_name: null,
+        template_text: "",
+        getter_sym: "__mochi_each_1_rows",
+        each_rows: {
+          id: 0,
+          template: "<li>\uE0020\uE003</li>",
+          bindings: [{ slot: 0, kind: "text", attr_name: null }],
+          children: [],
+        },
+      },
+    ],
+  };
+  const rows = [
+    [{ id: "a" }, ["A"], []],
+    [{ id: "b" }, ["B"], []],
+  ];
+  const { loader, module } = await setup([component]);
+  module.patchQueue.push({
+    patches: [
+      { id: 0, value: "0" },
+      { id: 1, value: JSON.stringify(rows) },
+    ],
+  });
+
+  const element = document.createElement("disabled-coverage-check");
+  document.body.appendChild(element);
+  await element._mochiReady;
+  assert.equal(element.shadowRoot.querySelectorAll("li").length, 2);
+
+  element.shadowRoot.querySelector("button").click();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  module.patchQueue.push({ patches: [{ id: 0, value: "1" }] });
+  loader.applyPatches(element);
+  module.patchQueue.push({
+    patches: [{ id: 1, value: JSON.stringify([...rows, [{ id: "c" }, ["C"], []]]) }],
+  });
+  loader.applyPatches(element);
+
+  assert.equal(element.shadowRoot.querySelector("p.b").textContent, "B");
+  assert.equal(element.shadowRoot.querySelectorAll("li").length, 3);
+  assert.equal(loader.coverageEnabled, false);
+  assert.equal(Object.keys(loader).includes("__recordCoverage"), false);
+  assert.deepEqual(loader.takeCoverage(), {
+    enabled: false,
+    events: [],
+    packages: [],
+    truncated: false,
+  });
+});
+
 test("coverage records each join identity once per drain", async () => {
   const { loader } = await setup([COMPONENT], { coverage: true });
 

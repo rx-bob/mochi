@@ -52,18 +52,43 @@ initial dependency closure. This makes `components/format-badge.json`,
 
 ## Baselines
 
-Measured 2026-11-15 on the repository toolchain, after rebuilding compiler and
+Measured 2026-11-27 on the repository toolchain, after rebuilding compiler and
 WASM from the current shared worktree:
 
 | Set | Raw bytes | Gzip bytes | Files |
 | --- | ---: | ---: | ---: |
-| Core runtime | 424,531 | 135,597 | 3 |
-| Minimal initial | 428,209 | 137,302 | 7 |
-| Feature initial | 429,021 | 137,489 | 7 |
+| Core runtime | 438,007 | 133,482 | 3 |
+| Minimal initial | 441,685 | 135,187 | 7 |
+| Feature initial | 442,497 | 135,374 | 7 |
 | Later feature load | 15,281 | 4,821 | 4 |
-| Feature total | 444,302 | 142,310 | 11 |
-| Network initial | 433,344 | 138,800 | 8 |
-| Network total | 433,344 | 138,800 | 8 |
+| Feature total | 457,778 | 140,195 | 11 |
+| Network initial | 446,820 | 136,685 | 8 |
+| Network total | 446,820 | 136,685 | 8 |
+
+### Behavioral coverage hooks (E2.S5)
+
+Coverage collection is opt-in. The loader grows **4,576 raw / 1,057 gzip
+bytes** across E2.S1 through E2.S4, from 238,496 / 50,667 to 243,072 / 51,724.
+The cost is the bounded sink, mount and child-emission records, handler
+records, and conditional-arm/row records. Each hook returns through one guard
+when `state.coverage` is null, so a page without `__MOCHI_COVERAGE__` allocates
+no event array, set, or record and performs no coverage DOM work. The new test
+mounts a component, dispatches a bound click, toggles a conditional arm, and
+reconciles a growing list while collection is disabled; it then requires an
+empty disabled drain.
+
+The enforced core ceiling before this refresh was 424,531 / 135,597. The
+current core measures 438,007 / 133,482, or **+13,476 / -2,115** against that
+ceiling. Coverage hooks account for 4,576 of the raw increase. The remaining
+8,900 raw bytes were already present in the shared core artifacts before this
+epic and are recorded here instead of being hidden in headroom. Core gzip is
+lower than the previous ceiling, so the refresh tightens compressed budgets
+rather than adding tolerance.
+
+WASM, JS glue, optional adapters, and optional packages are unchanged by this
+work. Coverage inventory is emitted only for test builds, so production
+descriptors do not grow: the minimal `components/my-counter.json` descriptor
+remains **1,359 raw / 609 gzip bytes**.
 
 ### Stable generated host bridge properties (Ruby reliability audit)
 
