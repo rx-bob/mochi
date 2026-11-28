@@ -213,10 +213,6 @@ describe MrbcCompiler do
         end
       end
     end)
-    previous_record = ENV["MOCHI_INSTALL_RECORD"]?
-    previous_inspector = ENV["MOCHI_INSPECTOR_HOST"]?
-    ENV["MOCHI_INSTALL_RECORD"] = record
-    ENV.delete("MOCHI_INSPECTOR_HOST")
 
     begin
       mrbc = File.join(dir, "fake_mrbc")
@@ -224,12 +220,23 @@ describe MrbcCompiler do
       stubs = write_inspector_runtime_stubs(dir)
       component = inspector_build_component(dir)
       output = File.join(dir, "out")
+      # Injected paths use an empty development root so this example cannot see
+      # the checkout's own runtime/mochi-inspector.js. An explicit nil source
+      # keeps an ambient MOCHI_INSPECTOR_HOST out of the result.
+      empty_checkout = File.join(dir, "empty-checkout")
+      FileUtils.mkdir_p(empty_checkout)
+      paths = InstallationPaths.new(
+        {"MOCHI_INSTALL_RECORD" => record},
+        empty_checkout
+      )
       compiler = MrbcCompiler.new(
         mrbc_path: mrbc,
         wasm_source: stubs[:wasm],
         js_source: stubs[:js],
         loader_source: stubs[:loader],
-        inspector: true
+        inspector: true,
+        inspector_host_source: nil,
+        installation_paths: paths
       )
 
       compiler.compile([component], output)
@@ -243,16 +250,6 @@ describe MrbcCompiler do
       manifest = JSON.parse(File.read(File.join(output, "mochi-manifest.json")))
       manifest["inspector_host"]?.should be_nil
     ensure
-      if previous_record
-        ENV["MOCHI_INSTALL_RECORD"] = previous_record
-      else
-        ENV.delete("MOCHI_INSTALL_RECORD")
-      end
-      if previous_inspector
-        ENV["MOCHI_INSPECTOR_HOST"] = previous_inspector
-      else
-        ENV.delete("MOCHI_INSPECTOR_HOST")
-      end
       FileUtils.rm_rf(dir)
     end
   end

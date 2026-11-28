@@ -51,6 +51,7 @@ class MrbcCompiler
     @format_host_source : String? = ENV["MOCHI_FORMAT_HOST"]?,
     @inspector : Bool = false,
     @inspector_host_source : String? = ENV["MOCHI_INSPECTOR_HOST"]?,
+    @installation_paths : InstallationPaths? = nil,
     @host_adapter_sources : Hash(String, String)? = nil,
     capacity_config_path : String? = nil,
     @coverage : Bool = false,
@@ -553,7 +554,13 @@ class MrbcCompiler
       end
       return File.expand_path(source)
     end
-    InstallationPaths.new.inspector_host
+    installation_paths.inspector_host
+  end
+
+  # The process environment by default. Specs inject their own paths so an
+  # optional development runtime in the checkout cannot change their result.
+  private def installation_paths : InstallationPaths
+    @installation_paths || InstallationPaths.new
   end
 
   private def resolved_host_adapter_source(host : String) : String?
