@@ -18,6 +18,7 @@ class MrbcCompiler
   RITE_HEADER     = "RITE0400\u0000\u0000"
   COMPONENTS_DIR  = "components"
   COMPILE_WORKERS = 4
+  INSPECTOR_HOST  = "mochi-inspector.js"
   # Coverage descriptors are additive test-build data. The bundle schema
   # version stays unchanged because production descriptors omit this key.
   COVERAGE_SCHEMA_VERSION = 1
@@ -33,9 +34,13 @@ class MrbcCompiler
   getter js_path : String?
   getter loader_path : String?
   getter format_host_path : String?
+  getter inspector_host_path : String?
   getter host_adapter_paths : Hash(String, String)
   getter package_graph : MochiPackaging::PackageGraph?
   getter warnings : Array(String)
+  # Optional development-only resources. These never make a build fail; they
+  # only mean the requested extra was not available.
+  getter advisory_warnings : Array(String)
   getter capacity_config : CapacityConfig
 
   def initialize(
@@ -44,6 +49,8 @@ class MrbcCompiler
     @loader_source : String? = ENV["MOCHI_LOADER"]?,
     @js_source : String? = ENV["MOCHI_GVM_JS"]?,
     @format_host_source : String? = ENV["MOCHI_FORMAT_HOST"]?,
+    @inspector : Bool = false,
+    @inspector_host_source : String? = ENV["MOCHI_INSPECTOR_HOST"]?,
     @host_adapter_sources : Hash(String, String)? = nil,
     capacity_config_path : String? = nil,
     @coverage : Bool = false,
@@ -59,9 +66,11 @@ class MrbcCompiler
     @js_path = nil
     @loader_path = nil
     @format_host_path = nil
+    @inspector_host_path = nil
     @host_adapter_paths = {} of String => String
     @package_graph = nil
     @warnings = [] of String
+    @advisory_warnings = [] of String
   end
 
   def validate_emitted_resources! : Nil
@@ -114,9 +123,15 @@ class MrbcCompiler
     @ruby_package_paths.clear
     @prelude_path = nil
     @format_host_path = nil
+    @inspector_host_path = nil
     @host_adapter_paths.clear
     @package_graph = nil
     @warnings.clear
+    @advisory_warnings.clear
+    # Resolve the optional inspector runtime before touching the output so a
+    # bad explicit path stops the build without leaving a partial bundle. A
+    # missing development location is resolved later and only warns.
+    inspector_source = @inspector ? resolved_inspector_source : nil
     manifest_path = File.join(output_dir, "mochi-manifest.json")
     File.delete(manifest_path) if File.exists?(manifest_path)
     validate_component_inventory(components)
@@ -216,6 +231,20 @@ class MrbcCompiler
       host = definition.host
       next if host.nil? || used_hosts.includes?(host)
       stale = File.join(output_dir, host)
+      File.delete(stale) if File.exists?(stale)
+    end
+    # The inspector is a development aid, not a host capability: it is copied
+    # beside the runtime files and advertised in the entry manifest, but never
+    # enters the capability table or a component dependency closure.
+    if @inspector
+      if path = copy_asset(inspector_source, output_dir, INSPECTOR_HOST)
+        @inspector_host_path = path
+      else
+        location = inspector_source ? "at #{inspector_source}" : "under runtime/"
+        @advisory_warnings << "#{INSPECTOR_HOST} not found #{location}; set MOCHI_INSPECTOR_HOST to an inspector runtime"
+      end
+    else
+      stale = File.join(output_dir, INSPECTOR_HOST)
       File.delete(stale) if File.exists?(stale)
     end
 
@@ -517,6 +546,16 @@ class MrbcCompiler
     @loader_source || InstallationPaths.new.loader
   end
 
+  private def resolved_inspector_source : String?
+    if source = @inspector_host_source
+      unless File.file?(source)
+        raise "Mochi setup: explicit inspector runtime not found at #{source}; correct MOCHI_INSPECTOR_HOST"
+      end
+      return File.expand_path(source)
+    end
+    InstallationPaths.new.inspector_host
+  end
+
   private def resolved_host_adapter_source(host : String) : String?
     if sources = @host_adapter_sources
       if source = sources[host]?
@@ -577,6 +616,9 @@ class MrbcCompiler
         end
         if format_host = @format_host_path
           json.field "format_host", File.basename(format_host)
+        end
+        if inspector_host = @inspector_host_path
+          json.field "inspector_host", File.basename(inspector_host)
         end
         if graph
           unless graph.capabilities.empty?

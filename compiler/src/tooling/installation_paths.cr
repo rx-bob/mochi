@@ -72,21 +72,42 @@ class InstallationPaths
     host_adapter("mochi-format.js")
   end
 
-  def host_adapter(host : String) : String?
+  # The optional development-only component label inspector. It is not a host
+  # capability adapter, so it stays out of the build's capability table and a
+  # missing runtime never stops a build.
+  def inspector_host : String?
+    host_adapter("mochi-inspector.js", optional: true)
+  end
+
+  # `optional` marks a development-only runtime. An explicit environment
+  # override for it is still fatal when wrong, like every other explicit path,
+  # but a stale installation-record entry or a missing development file means
+  # "not found" so the caller can warn and continue.
+  def host_adapter(host : String, optional : Bool = false) : String?
     name = File.basename(host)
-    environment_key = if name == "mochi-format.js"
-                        "MOCHI_FORMAT_HOST"
-                      else
-                        "MOCHI_HOST_ADAPTER_#{name.upcase.gsub(/[^A-Z0-9]/, "_")}"
-                      end
+    environment_key = host_adapter_environment_key(name)
     if override = @environment[environment_key]?
       return validate_path(override, environment_key, false, false)
     end
 
     if path = recorded_host_adapter(name)
-      return validate_path(path, "installation record host adapter '#{name}'", false, false, relative_to_record: true)
+      if optional
+        expanded = expand_record_path(path)
+        return expanded if File.file?(expanded)
+      else
+        return validate_path(path, "installation record host adapter '#{name}'", false, false, relative_to_record: true)
+      end
     end
     resolve(environment_key, "", [File.join(@development_root, "runtime", name)])
+  end
+
+  # An explicit `MOCHI_INSPECTOR_HOST` must point at a real file, so a bad
+  # override stops the build before it touches the output directory. The
+  # optional installation-record and development locations may be absent.
+  def validate_inspector_host! : Nil
+    if override = @environment["MOCHI_INSPECTOR_HOST"]?
+      validate_path(override, "MOCHI_INSPECTOR_HOST", false, false)
+    end
   end
 
   def playwright_node_modules : String?
@@ -137,7 +158,7 @@ class InstallationPaths
   def validate_runtime_artifacts!(hosts : Array(String) = [] of String) : Nil
     validate_build_resources!
     hosts.each do |host|
-      environment_key = host == "mochi-format.js" ? "MOCHI_FORMAT_HOST" : "MOCHI_HOST_ADAPTER_#{File.basename(host).upcase.gsub(/[^A-Z0-9]/, "_")}"
+      environment_key = host_adapter_environment_key(host)
       defaults = [File.join(@development_root, "runtime", File.basename(host))]
       resolve(environment_key, "", defaults) || raise(setup_error("host adapter '#{host}' missing; set #{environment_key} or rerun `task install`"))
     end
@@ -249,16 +270,24 @@ class InstallationPaths
     directory : Bool,
     relative_to_record : Bool = false,
   ) : String
-    expanded = if relative_to_record && !Path[path].absolute? && @record_path
-                 File.expand_path(path, File.dirname(@record_path.not_nil!))
-               else
-                 File.expand_path(path)
-               end
+    expanded = relative_to_record ? expand_record_path(path) : File.expand_path(path)
     return expanded if valid_path?(expanded, executable, directory)
 
     expected = executable ? "executable file" : directory ? "directory" : "file"
     detail = executable ? " (check execute permission)" : ""
     raise setup_error("#{source} points to missing #{expected} #{expanded}#{detail}; correct the override or rerun `task install`")
+  end
+
+  # The installer writes absolute paths into the record, but a relative entry is
+  # resolved against the record's directory so an install keeps working after a
+  # prefix move. Explicit overrides are expanded as written, never against the
+  # record.
+  private def expand_record_path(path : String) : String
+    if !Path[path].absolute? && (record_path = @record_path)
+      File.expand_path(path, File.dirname(record_path))
+    else
+      File.expand_path(path)
+    end
   end
 
   private def valid_path?(path : String, executable : Bool, directory : Bool) : Bool
@@ -343,6 +372,18 @@ class InstallationPaths
       next if actual == expected
       label = key.sub("_sha256", "")
       raise setup_error("#{label} does not match installed runtime identity; update the matching artifacts and run `task install:update`")
+    end
+  end
+
+  # Single source of truth for the environment variable that selects each
+  # runtime host file, used both for resolution and for validation messages.
+  private def host_adapter_environment_key(host : String) : String
+    name = File.basename(host)
+    case name
+    when "mochi-format.js"    then "MOCHI_FORMAT_HOST"
+    when "mochi-inspector.js" then "MOCHI_INSPECTOR_HOST"
+    else
+      "MOCHI_HOST_ADAPTER_#{name.upcase.gsub(/[^A-Z0-9]/, "_")}"
     end
   end
 

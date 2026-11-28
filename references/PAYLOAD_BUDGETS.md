@@ -654,6 +654,34 @@ Network initial adds these files to core:
 | `components/network-panel.json` | 633 | 343 |
 | `mochi-fetch.js` | 5,626 | 1,675 |
 
+### Optional inspector host advertisement (E1.S1–E1.S3)
+
+The core loader grows **3,098 raw / 898 gzip bytes**, from 243,529 / 51,827 to
+246,627 / 52,725. This pays for validating the optional top-level
+`"inspector_host"` manifest field and loading it once with failure isolation, so
+an inspector build can attach the component label overlay during development.
+
+The inspector implementation is a separate artifact, `runtime/mochi-inspector.js`,
+copied into a bundle only when the compiler is asked for `--inspector`. The
+loader requests it only when a manifest advertises it, and a failed fetch or
+attach is swallowed so app boot never breaks. Production, minimal, and feature
+fixtures do not advertise the field, so they load no inspector implementation
+bytes and make no extra request; the cost is the shared loader check alone.
+
+WASM, JS glue, component bytecode and descriptors, optional capability adapters,
+and optional Ruby packages are unchanged, as are the fixtures' file sets. Only
+core and each core-containing set increase, by this exact loader delta:
+
+| Set | Before raw / gzip | After raw / gzip | Delta raw / gzip |
+| --- | ---: | ---: | ---: |
+| Core runtime | 438,464 / 133,585 | 441,562 / 134,483 | +3,098 / +898 |
+| Minimal initial | 442,142 / 135,290 | 445,240 / 136,188 | +3,098 / +898 |
+| Feature initial | 442,954 / 135,477 | 446,052 / 136,375 | +3,098 / +898 |
+| Later feature load | 15,281 / 4,821 | 15,281 / 4,821 | 0 / 0 |
+| Feature total | 458,235 / 140,298 | 461,333 / 141,196 | +3,098 / +898 |
+| Network initial | 447,277 / 136,788 | 450,375 / 137,686 | +3,098 / +898 |
+| Network total | 447,277 / 136,788 | 450,375 / 137,686 | +3,098 / +898 |
+
 ## Ceilings
 
 `references/payload_budgets.json` is the machine-readable source of truth.

@@ -166,6 +166,7 @@ class BuildMain
     keep_granular_build_artifacts : Bool,
     coverage : Bool = false,
     capacity_config_path : String? = nil,
+    inspector : Bool = false,
   )
     start_time = Time.monotonic.total_nanoseconds.to_u64
     sequence_id = 1_u32
@@ -190,6 +191,9 @@ class BuildMain
       if capacity_config.nil? || capacity_config.fingerprint == CapacityConfig.default.fingerprint
         InstallationPaths.new.validate_build_resources!
       end
+      # A bad explicit inspector override is a setup error, checked with the
+      # other build resources and before the output directory is prepared.
+      InstallationPaths.new.validate_inspector_host! if inspector
       validate_build_paths(input_dir, output_dir)
       print_separator
       puts "1. input_dir:#{input_dir}, output_dir:#{output_dir}"
@@ -218,7 +222,8 @@ class BuildMain
       transpiler = Compiler.new(
         verbose: ENV["MOCHI_VERBOSE_BUILD"]? == "1",
         capacity_config_path: capacity_config_path,
-        coverage: coverage
+        coverage: coverage,
+        inspector: inspector
       )
       puts "5. Transpiling Mochi Components"
 

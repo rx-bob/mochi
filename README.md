@@ -50,6 +50,9 @@ Open <http://127.0.0.1:27490>. The generated project includes components in
 `lib/`, Ruby behavior tests in `test/`, an HTML entry page, and a
 `.mochi-lint.yml` policy with `task lint` and `task check` commands.
 
+`mochi dev` serves the optional component label inspector; pass `--inspector`
+to a build to include it in the output directory.
+
 `mochi lint` checks the Ruby sources without building or running the
 application. Compilation and `mochi dev` do not run it automatically. Run
 `task lint` or `mochi lint -i .` explicitly, and let `task check` or CI enforce

@@ -85,6 +85,7 @@ is_ruby_test = false
 test_options = RubyTestCliOptions.new
 keep_granular_build_artifacts = false
 capacity_config_path : String? = nil
+with_inspector = false
 
 desc_dev_server = "Launch dev server"
 
@@ -129,6 +130,10 @@ OptionParser.parse do |p|
 
   p.on("--capacity-config=PATH", "Build with fixed VM capacities from a versioned JSON file") do |path|
     capacity_config_path = path
+  end
+
+  p.on("--inspector", "Emit the opt-in component label inspector for development builds") do
+    with_inspector = true
   end
 
   p.on("--experimental-new-engine", "Use the new experimental rendering engine") do
@@ -221,6 +226,7 @@ else
       with_tc,
       keep_granular_build_artifacts,
       capacity_config_path: capacity_config_path,
+      inspector: with_inspector,
     )
   end
 end

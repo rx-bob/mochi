@@ -11,32 +11,32 @@
   },
   "baselines": {
     "core": {
-      "raw": 438464,
-      "gzip": 133585
+      "raw": 441562,
+      "gzip": 134483
     },
     "minimal_initial": {
-      "raw": 442142,
-      "gzip": 135290
+      "raw": 445240,
+      "gzip": 136188
     },
     "feature_initial": {
-      "raw": 442954,
-      "gzip": 135477
+      "raw": 446052,
+      "gzip": 136375
     },
     "feature_later": {
       "raw": 15281,
       "gzip": 4821
     },
     "feature_total": {
-      "raw": 458235,
-      "gzip": 140298
+      "raw": 461333,
+      "gzip": 141196
     },
     "network_initial": {
-      "raw": 447277,
-      "gzip": 136788
+      "raw": 450375,
+      "gzip": 137686
     },
     "network_total": {
-      "raw": 447277,
-      "gzip": 136788
+      "raw": 450375,
+      "gzip": 137686
     }
   }
 }

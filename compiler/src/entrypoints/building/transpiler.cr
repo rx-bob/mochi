@@ -35,6 +35,7 @@ class Compiler
     @verbose : Bool = false,
     @capacity_config_path : String? = nil,
     @coverage : Bool = false,
+    @inspector : Bool = false,
   )
     @ruby_parser = TreeSitter::RubyParser.new
   end
@@ -114,7 +115,8 @@ class Compiler
     trace_slice(trace, "EmitBytecode", sequence_id) do
       compiler = MrbcCompiler.new(
         capacity_config_path: @capacity_config_path,
-        coverage: @coverage
+        coverage: @coverage,
+        inspector: @inspector
       )
       compiler.compile_graph(
         components,
@@ -128,6 +130,7 @@ class Compiler
       )
       compiler.validate_emitted_resources!
       compiler.warnings.each { |warning| STDERR.puts "Warning: #{warning}" }
+      compiler.advisory_warnings.each { |warning| STDERR.puts "Warning: #{warning}" }
       puts "Wrote #{compiler.chi_paths.size} component(s) and #{compiler.manifest_path}" if @verbose
     end
 

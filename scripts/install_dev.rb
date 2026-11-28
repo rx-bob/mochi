@@ -28,6 +28,7 @@ def runtime_files(checkout_root, gvm_root)
     "loader" => ENV["MOCHI_LOADER"],
     "format_host" => ENV["MOCHI_FORMAT_HOST"],
     "mochi-fetch.js" => ENV["MOCHI_HOST_ADAPTER_MOCHI_FETCH_JS"],
+    "mochi-inspector.js" => ENV["MOCHI_INSPECTOR_HOST"],
   }
   defaults = {
     "mrbc" => [
@@ -41,6 +42,8 @@ def runtime_files(checkout_root, gvm_root)
     "loader" => [File.join(checkout_root, "runtime/mochi-loader.js")],
     "format_host" => [File.join(checkout_root, "runtime/mochi-format.js")],
     "mochi-fetch.js" => [File.join(checkout_root, "runtime/mochi-fetch.js")],
+    # Optional development-only runtime; installs stay valid while it is absent.
+    "mochi-inspector.js" => [File.join(checkout_root, "runtime/mochi-inspector.js")],
   }
   result = {}
   if ENV["MOCHI_GVM_WASM"] && !ENV["MOCHI_GVM_JS"]
@@ -199,6 +202,7 @@ def main
     "host_adapters" => {
       "mochi-format.js" => files["format_host"],
       "mochi-fetch.js" => files["mochi-fetch.js"],
+      "mochi-inspector.js" => files["mochi-inspector.js"],
     },
     "playwright_node_modules" => begin
       override = ENV["MOCHI_E2E_NODE_MODULES"]

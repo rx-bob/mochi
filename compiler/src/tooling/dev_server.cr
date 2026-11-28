@@ -1,11 +1,21 @@
 require "http/server"
 require "json"
+require "./installation_paths"
 
 class DevServer
+  INSPECTOR_HOST_FILE = "mochi-inspector.js"
+  MANIFEST_FILE       = "mochi-manifest.json"
+  DEFAULT_PORT        = 27490
+
   property route_mappings : Hash(String, String)
 
-  def initialize
+  @inspector_host : String?
+  @inspector_host_resolved : Bool
+
+  def initialize(@installation_paths : InstallationPaths? = nil)
     @route_mappings = {} of String => String
+    @inspector_host = nil
+    @inspector_host_resolved = false
   end
 
   def load_config(config_path : String)
@@ -98,9 +108,24 @@ class DevServer
     end
   end
 
+  # Resolves a request path inside `root_dir`, or nil when the path would
+  # escape the served root. `File.join` alone keeps `..` segments, so a raw
+  # request such as `/../secret.txt` would otherwise read files beside the
+  # bundle.
+  def resolve_served_path(root_dir : String, uri_path : String) : String?
+    root = File.expand_path(root_dir)
+    # Request paths are absolute; drop the leading slash so they resolve
+    # relative to the served root rather than the filesystem root.
+    relative = uri_path.sub(/\A\/+/, "")
+    candidate = File.expand_path(relative, root)
+    return candidate if candidate == root
+    return nil unless candidate.starts_with?(root + File::SEPARATOR)
+    candidate
+  end
+
   def serve_file(context : HTTP::Server::Context, root_dir : String, uri_path : String) : Bool
-    # Clean up the path to prevent directory traversal
-    file_path = File.join(root_dir, uri_path)
+    file_path = resolve_served_path(root_dir, uri_path)
+    return false unless file_path
 
     if File.exists?(file_path) && File.file?(file_path)
       content_type = get_content_type(file_path)
@@ -111,62 +136,123 @@ class DevServer
     false
   end
 
-  def start(root_dir : String, config_path : String)
-    load_config(config_path)
+  # The optional inspector runtime for development bundles. Resolution failures
+  # are reported once and then ignored: a missing development-only file must
+  # never stop the dev server.
+  def inspector_host : String?
+    return @inspector_host if @inspector_host_resolved
+    @inspector_host_resolved = true
+    @inspector_host = (@installation_paths || InstallationPaths.new).inspector_host
+  rescue ex
+    puts "Warning: inspector host unavailable: #{ex.message}"
+    @inspector_host = nil
+  end
 
-    server = HTTP::Server.new do |context|
+  # Adds the inspector advertisement to a manifest served by the dev server.
+  # `mochi dev` always has the runtime available, so a bundle built without
+  # `--inspector` still enables it for development.
+  def manifest_response_body(body : String) : String
+    return body unless inspector_host
+    parsed = JSON.parse(body)
+    return body unless parsed.as_h?
+    object = parsed.as_h
+    return body if object.has_key?("inspector_host")
+    object["inspector_host"] = JSON::Any.new(INSPECTOR_HOST_FILE)
+    object.to_json
+  rescue
+    body
+  end
 
-      method = context.request.method
-      uri = context.request.uri
+  # Serves the built manifest with the dev-server inspector advertisement in
+  # the response only. The bundle on disk is never rewritten.
+  def serve_manifest(context : HTTP::Server::Context, root_dir : String) : Bool
+    file_path = File.join(root_dir, MANIFEST_FILE)
+    return false unless File.file?(file_path)
+    context.response.content_type = get_content_type(file_path)
+    context.response.print manifest_response_body(File.read(file_path))
+    true
+  end
 
-      puts "#{method} '#{uri}'"
+  # Prefers the bundle's own inspector copy and falls back to the installed
+  # development runtime, so no inspector build is required for `mochi dev`.
+  def serve_inspector_host(context : HTTP::Server::Context, root_dir : String) : Bool
+    bundled = File.join(root_dir, INSPECTOR_HOST_FILE)
+    candidate : String? = File.file?(bundled) ? bundled : inspector_host
+    return false unless candidate && File.file?(candidate)
+    reply_with_file(context, candidate, "application/javascript")
+    true
+  end
 
-      context.response.headers["Server"] = "mochi-dev-server"
+  def build_server(root_dir : String) : HTTP::Server
+    HTTP::Server.new do |context|
+      handle(context, root_dir)
+    end
+  end
 
-      replied = false
+  def handle(context : HTTP::Server::Context, root_dir : String) : Nil
+    method = context.request.method
+    uri = context.request.uri
 
-      # Check custom route mappings from config
-      if method == "GET" && @route_mappings.has_key?(uri.path.to_s)
-        file_name = @route_mappings[uri.path.to_s]
-        file_path = File.join(root_dir, file_name)
+    puts "#{method} '#{uri}'"
 
-        if File.exists?(file_path)
-          content_type = get_content_type(file_path)
-          reply_with_file(context, file_path, content_type)
-          replied = true
-        end
-      end
+    context.response.headers["Server"] = "mochi-dev-server"
 
-      # Handle root special
-      if !replied && get("/", context)
-        index_html_file = "#{root_dir}/index.html"
+    replied = false
 
-        if File.exists?(index_html_file)
-          content_type = get_content_type(index_html_file)
-          reply_with_file(context, index_html_file, content_type)
-        else
-          reply_with_text(context, "Mochi Dev Server is running.")
-        end
+    # Check custom route mappings from config
+    if method == "GET" && @route_mappings.has_key?(uri.path.to_s)
+      file_name = @route_mappings[uri.path.to_s]
+      file_path = File.join(root_dir, file_name)
+
+      if File.exists?(file_path)
+        content_type = get_content_type(file_path)
+        reply_with_file(context, file_path, content_type)
         replied = true
-      end
-
-      # Dynamically serve any file based on URI path
-      if !replied && method == "GET"
-        replied = serve_file(context, root_dir, uri.path.to_s)
-      end
-
-      if !replied
-        context.response.status = HTTP::Status::NOT_FOUND
-        context.response.content_type = "text/plain"
-        context.response.print "Error: No handler for #{method} #{uri}"
       end
     end
 
-    address = server.bind_tcp 27490
+    # Handle root special
+    if !replied && get("/", context)
+      index_html_file = "#{root_dir}/index.html"
+
+      if File.exists?(index_html_file)
+        content_type = get_content_type(index_html_file)
+        reply_with_file(context, index_html_file, content_type)
+      else
+        reply_with_text(context, "Mochi Dev Server is running.")
+      end
+      replied = true
+    end
+
+    # Serve the manifest with the development inspector advertisement
+    if !replied && method == "GET" && uri.path.to_s == "/#{MANIFEST_FILE}"
+      replied = serve_manifest(context, root_dir)
+    end
+
+    # Serve the development inspector runtime when the bundle has none
+    if !replied && method == "GET" && uri.path.to_s == "/#{INSPECTOR_HOST_FILE}"
+      replied = serve_inspector_host(context, root_dir)
+    end
+
+    # Dynamically serve any file based on URI path
+    if !replied && method == "GET"
+      replied = serve_file(context, root_dir, uri.path.to_s)
+    end
+
+    if !replied
+      context.response.status = HTTP::Status::NOT_FOUND
+      context.response.content_type = "text/plain"
+      context.response.print "Error: No handler for #{method} #{uri}"
+    end
+  end
+
+  def start(root_dir : String, config_path : String, port : Int32 = DEFAULT_PORT)
+    load_config(config_path)
+
+    server = build_server(root_dir)
+
+    address = server.bind_tcp port
     puts "Mochi Dev Server listening on http://#{address} with root dir '#{root_dir}'"
     server.listen
   end
-
 end
-
-

@@ -20,7 +20,7 @@ The sections below describe the current implementation and its contracts.
 - [Trusted markup](#trusted-markup), [list rows](#list-rows), and [form state](#attributes-and-form-state)
 - [Live attributes](#live-component-attributes) and [typed props](#declared-typed-props)
 - [Numbers](#numbers), [money](#money-helpers), and [formatting](#number-and-date-formatting)
-- [Host capability adapters](#host-capability-adapters)
+- [Host capability adapters](#host-capability-adapters) and the [development inspector](#optional-development-inspector)
 - [Mount-owned timers](references/TIMER_CONTRACT.md)
 - [Event modifiers and focus](#synchronous-event-modifiers-and-focus), [child/global events](#scoped-child-events), and [lifecycle](#component-lifecycle)
 - [Routing](#routing-and-history) and [storage](#storage-and-subscriptions)
@@ -124,19 +124,26 @@ record, then known paths in the Mochi checkout (including its built
 `build_wasm/mruby` compiler), followed by the sibling `../mochi-gvm` checkout.
 The compiler supports `MOCHI_COMPILER`, `MRBC`,
 `MOCHI_GVM_DIR`, `MOCHI_GVM_WASM`, `MOCHI_GVM_JS`, `MOCHI_LOADER`,
-`MOCHI_FORMAT_HOST`, `MOCHI_HOST_ADAPTER_MOCHI_FETCH_JS`, and
-`MOCHI_E2E_NODE_MODULES`. A bad explicit path stops
-the operation; it never falls through to another resource. The launcher sets
-`MOCHI_INSTALL_RECORD` for its installation. Builds validate required files,
-WebAssembly format, loader manifest schema, and installed compiler/runtime
-identity before changing output. The loader checks the capacity fingerprint
-embedded in the runtime against the bundle manifest before runtime
+`MOCHI_FORMAT_HOST`, `MOCHI_INSPECTOR_HOST`,
+`MOCHI_HOST_ADAPTER_MOCHI_FETCH_JS`, and `MOCHI_E2E_NODE_MODULES`. A bad
+explicit path stops the operation; it never falls through to another resource.
+The launcher sets `MOCHI_INSTALL_RECORD` for its installation. Builds validate
+required files, WebAssembly format, loader manifest schema, and installed
+compiler/runtime identity before changing output. The loader checks the capacity
+fingerprint embedded in the runtime against the bundle manifest before runtime
 initialization. See [fixed VM capacities](docs/fixed-capacities.md) for the
 build-time profile format and custom artifact workflow.
 
 * `mochi version` or `mochi --version` prints the compiler version and exits.
 * `mochi --initialize=PROJECT` creates the generated Ruby project.
 * `mochi -i INPUT -o OUTPUT [--typecheck]` builds an application bundle.
+* `mochi -i INPUT -o OUTPUT --inspector` builds the same bundle for local
+  development and adds the opt-in component label inspector: it copies
+  `mochi-inspector.js` into the output directory and writes the optional
+  top-level `"inspector_host"` field in `mochi-manifest.json`. A build without
+  the flag omits that field and deletes a stale `mochi-inspector.js` from the
+  output directory, so switching a `dist/` directory between development and
+  release builds leaves no inspector artifacts.
 * `mochi lint [-i PROJECT] [--config=PATH] [--format=text|json] [--help]` checks the project's Ruby sources; it exits 0 when clean, 1 for any warning or error, and 2 for invocation, configuration, or I/O failure.
 * `mochi test -i PROJECT [--browsers=chromium,firefox,webkit|all] [--test-file=FILE] [--no-coverage]` runs Ruby behavior tests; `FILE` is an existing `*_test.rb` path relative to `test/`. Behavioral coverage is on by default and writes `coverage/mochi-coverage.json`; see the [coverage contract](references/COVERAGE_CONTRACT.md).
 * `mochi dev --config=FILE --root=DIR` serves a local project.
@@ -778,6 +785,51 @@ the VM must be able to call a registered adapter synchronously. Splitting
 `.chi` files or adapters does not remove that small bridge from the WASM; only
 the adapter implementation itself is omitted for applications that do not
 declare the capability.
+
+## Optional development inspector
+
+The component label inspector is a developer overlay, not a capability. It is
+never part of a component's dependency closure: a production bundle built
+without `--inspector` never requests it, and `mochi dev` can enable it at serve
+time as described below.
+
+`--inspector` copies the runtime into the bundle and advertises it with one
+optional top-level manifest field:
+
+```json
+{
+  "schema_version": 3,
+  "inspector_host": "mochi-inspector.js"
+}
+```
+
+The field is omitted otherwise, and a release build into the same output
+directory removes a previously emitted copy. `schema_version` stays `3`; the
+field is additive and optional.
+
+The compiler resolves the runtime from `MOCHI_INSPECTOR_HOST` first, then
+`host_adapters["mochi-inspector.js"]` in the installation record, then
+`<checkout>/runtime/mochi-inspector.js`. `scripts/install_dev.rb` records the
+file when it is present but treats it as optional, so an install stays valid
+without it and `task install:update` picks it up once it exists. A bad explicit
+`MOCHI_INSPECTOR_HOST` stops the build like any other explicit path; a stale
+installation-record entry or a missing development copy is treated as "not
+found" — the build prints a warning and continues without the file or the
+manifest field.
+
+`mochi dev` enables the inspector without a rebuild: it adds `"inspector_host"`
+to the manifest response body when the bundle lacks it, and serves
+`/mochi-inspector.js` from the install or development location when the output
+directory has no copy. Neither action writes to the served `dist/` directory.
+
+The loader accepts a local adapter location — a manifest-relative file name or a
+same-origin absolute path — and rejects a scheme or protocol-relative URL. It
+loads the file once after every component is defined, and swallows fetch and
+`attach()` failures, so a missing or broken inspector never interrupts
+application boot. Production bundles omit the field, so they perform no
+inspector request. The inspector implementation is a separate artifact; the only
+shared cost is the loader's optional-field check and lazy attach path, recorded
+in [payload budgets](references/PAYLOAD_BUDGETS.md#optional-inspector-host-advertisement-e1s1e1s3).
 
 ## Synchronous event modifiers and focus
 
