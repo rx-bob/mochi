@@ -77,6 +77,15 @@ function makeElement(tag, box) {
       return shadow;
     }
   }, eventTargetMethods());
+  let text = "";
+  // Assigning textContent replaces children, as it does in the DOM.
+  Object.defineProperty(element, "textContent", {
+    get() { return text; },
+    set(value) {
+      text = String(value);
+      element.children.length = 0;
+    }
+  });
   return element;
 }
 
@@ -210,8 +219,8 @@ test("a short Meta tap cancels the hold timer and returns to idle", () => {
   assert.equal(trigger.state, "idle");
 });
 
-test("Cmd+K and Cmd+C cancel before the hold delay and never preventDefault", () => {
-  for (const name of ["k", "c"]) {
+test("Cmd+K, Cmd+A and Cmd+C cancel before the hold delay and never preventDefault", () => {
+  for (const name of ["k", "a", "c"]) {
     const trigger = makeTrigger();
     const press = recordingEvent({ key: name });
     trigger.controller.keydown(meta());
@@ -281,8 +290,8 @@ test("a bare Shift keydown keeps the overlay held for Shift+Click", () => {
   assert.equal(trigger.state, "held");
 });
 
-test("any other held chord cancels to idle so Cmd+K and Cmd+C work", () => {
-  for (const name of ["k", "c", "Tab"]) {
+test("any other held chord cancels to idle so Cmd+K, Cmd+A and Cmd+C work", () => {
+  for (const name of ["k", "a", "c", "Tab"]) {
     const trigger = makeTrigger();
     holdMeta(trigger);
     const press = recordingEvent({ key: name });
@@ -684,6 +693,31 @@ test("breadcrumb lists every ancestor plus the source file and three attributes"
 
   overlay.setBreadcrumb(null);
   assert.equal(bar.style.display, "none");
+});
+
+test("the breadcrumb chain stays put while the pointer is over the bar", () => {
+  const doc = fakeOverlayDocument();
+  const overlay = createOverlay(doc);
+  const layer = overlay.root.shadowRoot.children[1];
+  const bar = layer.children.filter(child => child.className === "crumbs")[0];
+  const chain = bar.children[0];
+  const labels = () => chain.children.filter(child => child.className === "crumb")
+    .map(child => child.textContent);
+  const wrapper = treeNode("ZRoot", rect(0, 0, 1200, 800));
+  const leaf = treeNode("CanvasNode", rect(10, 10, 100, 60), wrapper);
+  const other = treeNode("CanvasNodeAgent", rect(20, 20, 50, 30), wrapper);
+
+  overlay.setBreadcrumb(leaf);
+  assert.deepEqual(labels(), ["ZRoot", "CanvasNode"]);
+  bar.listeners.mouseenter[0]();
+  assert.equal(overlay.barHovered(), true);
+  overlay.setBreadcrumb(other);
+  assert.deepEqual(labels(), ["ZRoot", "CanvasNode"]);
+
+  bar.listeners.mouseleave[0]();
+  assert.equal(overlay.barHovered(), false);
+  overlay.setBreadcrumb(other);
+  assert.deepEqual(labels(), ["ZRoot", "CanvasNodeAgent"]);
 });
 
 test("hover highlight renders a box even for a suppressed wrapper", () => {

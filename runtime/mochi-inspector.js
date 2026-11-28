@@ -798,7 +798,7 @@
 
     function setBreadcrumb(node) {
       // Keep the chain clickable while the pointer travels inside the bar.
-      if (!node && barHovered) return;
+      if (barHovered) return;
       var element = node ? node.element : null;
       if (element === breadcrumbElement) {
         if (!node) { if (bar.style.display !== "none") bar.style.display = "none"; }
