@@ -90,11 +90,15 @@ end
 class TemplateSourceLocator
   @window_start : Int32
   @window_end : Int32
+  @branch_cursor : Int32
+  @row_cursor : Int32
 
   def initialize(@source : String, @file : String, window_start : Int32 = 0, window_end : Int32? = nil)
     @window_start = window_start.clamp(0, @source.bytesize)
     limit = window_end || @source.bytesize
     @window_end = limit.clamp(@window_start, @source.bytesize)
+    @branch_cursor = @window_start
+    @row_cursor = @window_start
   end
 
   def locate(text : String, fallback_offset : Int32 = 0) : TemplateSourceSpan
@@ -112,11 +116,52 @@ class TemplateSourceLocator
     TemplateSourceSpan.from_offsets(@source, @file, start, start)
   end
 
-  private def find_in_window(text : String) : Int32?
+  # Conditional arms can contain identical text. Search conditions and branch
+  # content from a monotonic cursor so two arms do not both report the first
+  # occurrence. The cursor advances only one byte past the match start, so
+  # nested conditionals inside the same arm remain searchable.
+  def locate_branch(text : String, fallback_offset : Int32 = 0) : TemplateSourceSpan
+    if found = locate_from_cursor(text, @branch_cursor)
+      start, matched = found
+      @branch_cursor = start + 1
+      return TemplateSourceSpan.from_offsets(@source, @file, start, start + matched.bytesize)
+    end
+    start = (@window_start + fallback_offset).clamp(@window_start, @window_end)
+    TemplateSourceSpan.from_offsets(@source, @file, start, start)
+  end
+
+  # Row ordinals use the same duplicate-text problem when two `each` blocks
+  # iterate the same expression. Keep a separate cursor so row searches do not
+  # skip conditional spans and vice versa.
+  def locate_row(text : String, fallback_offset : Int32 = 0) : TemplateSourceSpan
+    if found = locate_from_cursor(text, @row_cursor)
+      start, matched = found
+      @row_cursor = start + 1
+      return TemplateSourceSpan.from_offsets(@source, @file, start, start + matched.bytesize)
+    end
+    start = (@window_start + fallback_offset).clamp(@window_start, @window_end)
+    TemplateSourceSpan.from_offsets(@source, @file, start, start)
+  end
+
+  private def locate_from_cursor(text : String, cursor : Int32) : Tuple(Int32, String)?
     return nil if text.empty?
-    window = @source.byte_slice(@window_start, @window_end - @window_start)
+    if start = find_from(text, cursor)
+      {start, text}
+    elsif !text.strip.empty? && (start = find_from(text.strip, cursor))
+      {start, text.strip}
+    end
+  end
+
+  private def find_in_window(text : String) : Int32?
+    find_from(text, @window_start)
+  end
+
+  private def find_from(text : String, start_at : Int32) : Int32?
+    return nil if text.empty?
+    start = start_at.clamp(@window_start, @window_end)
+    window = @source.byte_slice(start, @window_end - start)
     index = window.byte_index(text)
-    index ? @window_start + index : nil
+    index ? start + index : nil
   end
 end
 

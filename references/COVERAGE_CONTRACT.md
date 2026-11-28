@@ -25,7 +25,9 @@ The project must contain `lib/` and `test/`. A missing project directory,
 unsupported browser name, missing test directory, unavailable test dependency,
 missing coverage inventory, browser launch failure, stale artifact removal
 failure, or artifact write failure exits 2. A completed run exits 1 when any
-test failed and 0 otherwise.
+test failed and 0 otherwise. A recorder failure, no `*_test.rb` files, a
+non-matching `--test-file`, or a test-build compilation failure also exits 1
+after removing the previous artifact; it is not reported as a passing run.
 
 Coverage is built into the isolated test bundle only. Production builds from
 `mochi -i` do not contain coverage inventory.
@@ -51,11 +53,17 @@ Coverage (behavioral)
   report       coverage/mochi-coverage.json
 ```
 
+A `--test-file` run changes the heading to `Partial coverage (behavioral)` so a
+subset cannot look like a complete suite. When report warnings exist, a
+`warnings` line lists the first three and the remaining count.
+
 The artifact replaces the previous file atomically. It contains no timestamp,
 `generated_at`, or `duration_ms`; identical suites produce byte-identical
 artifacts. Durations remain in the terminal summary and in the in-memory report
 only. There is no history, merge, or accumulation across runs. An artifact write
-failure exits 2 and still prints the summary.
+failure exits 2 and still prints the summary. The compiler passes this relative
+path to the browser runner, so the Crystal CLI and the artifact writer cannot
+drift to different production paths.
 
 A run that fails before collection finishes leaves no artifact. The previous
 file is removed before validation, recording, compilation, inventory, browser
@@ -63,11 +71,16 @@ launch, and server startup. A recorder failure, missing test files, a
 non-matching `--test-file`, inventory failure, browser launch failure, or server
 failure therefore cannot leave an earlier report looking current. The writer
 also writes a temporary file and renames it into place, so a write failure never
-leaves a truncated report.
+leaves a truncated report. A browser-close error after tests and collection
+finish still writes the report and exits 2; it does not discard collected
+evidence.
 
 ## Unit kinds and IDs
 
 A unit is one behavior the compiler can identify from a component descriptor.
+A test-build descriptor carries `coverage: { "schema_version": 1, "units": [...] }`
+as an additive field; the bundle descriptor `schema_version` itself stays at
+its production value.
 The IDs use this grammar:
 
 ```text
@@ -155,16 +168,21 @@ handler that last ran.
 
 Assertions are recorded before the assertion verdict, so a failing assertion
 still contributes asserted evidence and the test remains `failed`.
-`assert_download` and `expect_error` are suite-only and credit no component.
-A target with no component owner is unattributed and produces a warning. An
-unknown component or a component without a mount unit produces a warning
-instead of crediting a unit.
+`assert_download` and `expect_error` are suite-only and credit no component. A
+target with no component owner is counted as unattributed and credits no
+component. An unknown component or a component without a mount unit produces a
+warning instead of crediting a unit.
 
 ## Per-engine union and tests
 
 `engines` contains one aggregate per selected engine, sorted by engine name.
 Each aggregate has per-engine test counts, exercised and asserted tallies,
 direct mounts, and indirect mounts.
+
+Aggregation is linear in tests plus tests times covered units: each record
+contributes its exercised and asserted IDs once to the union and its engine.
+A large-artifact test exercises 200 tests against 250 units under a five-second
+budget, so an accidental quadratic join fails the gate.
 
 `union` is the set union of exercised and asserted unit IDs across engines.
 The same unit found in Chromium, Firefox, and WebKit counts once. Tests that
@@ -266,7 +284,9 @@ generated counter project:
     "direct_mounts": [
       "MyCounter"
     ],
-    "indirect_mounts": []
+    "indirect_mounts": [],
+    "unattributed_assertions": 0,
+    "suite_only_assertions": 0
   },
   "inventory": {
     "units": 3,
@@ -367,9 +387,10 @@ Top-level fields are:
 
 An exercised or asserted tally is
 `{ "units": number, "total": number, "percent": number, "ids": string[] }`.
-`percent` is rounded to the nearest integer. `inventory.counts` and each
-component's `counts` contain `mount`, `handler`, `emit`, `branch`, `row`,
-`row_branch`, and `total`.
+`percent` is rounded to the nearest integer. `union` also carries
+`unattributed_assertions` and `suite_only_assertions` for assertion attempts
+that credited no component. `inventory.counts` and each component's `counts`
+contain `mount`, `handler`, `emit`, `branch`, `row`, `row_branch`, and `total`.
 
 The in-memory report also carries `duration_ms` on aggregates and test-engine
 records. The artifact removes every `duration_ms` key recursively, so the
@@ -393,6 +414,31 @@ Caps are part of the schema:
 - 100 report warnings.
 
 Omitted counts are explicit. The report never silently drops a capped list.
+
+## Loader coverage surface
+
+The test runner enables collection by setting `window.__MOCHI_COVERAGE__ = true`
+before the loader boots. Without that opt-in the sink is disabled.
+
+The loader exposes the following surface on `window.MochiLoader`:
+
+| Member | Meaning |
+| --- | --- |
+| `coverageEnabled` | True only when the page opted in and the sink is active |
+| `takeCoverage()` | Drain and return `{ enabled, events, packages, truncated }` |
+| `__recordCoverage(kind, component, ...)` | Node-only test seam, absent in browsers |
+
+The sink is read-only with respect to application state. Enabling it does not
+add a DOM attribute, create a `MutationObserver` beyond the loader's normal
+observers, schedule a timer beyond normal patch work, or issue a request.
+`takeCoverage()` clears the event list and seen set so a later drain starts
+fresh; `packages` is cumulative and `truncated` stays true once the event cap
+is reached.
+
+The artifact shape is published as
+[JSON Schema](mochi-coverage.schema.json). The browser runner validates the
+in-memory report before writing, so a malformed report is an explicit artifact
+failure rather than a silently invalid file.
 
 ## v1 limits
 

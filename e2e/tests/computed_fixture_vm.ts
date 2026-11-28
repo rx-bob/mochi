@@ -26,8 +26,10 @@ export function computedFixtureVM(methods: string[] = []): { directory: string; 
     fs.writeFileSync(computed, source);
     const build = path.join(directory, "scripts/build_wasm.goose");
     let script = fs.readFileSync(build, "utf8");
-    const exportMarker = '\\"_main\\"';
-    if (!script.includes(exportMarker)) throw new Error("WASM export instrumentation seam changed");
+    // The current build exports through the C bridge's EXPORTED_FUNCTIONS
+    // list, not through emcc's implicit _main export.
+    const exportMarker = '\\"_mochi_capacity_fingerprint\\"';
+    if (script.split(exportMarker).length !== 2) throw new Error("WASM export instrumentation seam changed");
     script = script.replace(exportMarker, `${exportMarker},\\"_goose_fixture_computed_calls\\",\\"_goose_fixture_computed_count\\"`);
     fs.writeFileSync(build, script);
     execFileSync("goose", ["run", "scripts/build_wasm.goose"], { cwd: directory, stdio: "pipe", timeout: 120_000 });

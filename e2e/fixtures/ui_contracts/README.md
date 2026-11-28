@@ -18,17 +18,23 @@ task framework:ui:graph
 task framework:ui:form
 task framework:e2e           # complete portable framework and asset/install suite
 compiler/mochi --typecheck -i e2e/fixtures/ui_contracts -o /tmp/mochi-ui-docs
-compiler/mochi test -i e2e/fixtures/ui_contracts --browsers=chromium,firefox,webkit
-compiler/mochi test -i e2e/fixtures/ui_contracts --test-file=download_test.rb --browsers=chromium
+compiler/mochi test -i e2e/fixtures/ui_contracts --browsers=chromium,firefox,webkit --no-coverage
+compiler/mochi test -i e2e/fixtures/ui_contracts --test-file=download_test.rb --browsers=chromium --no-coverage
 ```
+
+Direct runs omit coverage so they do not write `coverage/` into the checkout.
+Remove `--no-coverage` when you want to inspect the generated
+`coverage/mochi-coverage.json`, and delete that directory afterward. Automated
+tasks compile and run against temporary copies.
 
 Playwright prerequisites belong to Mochi's `e2e/` directory: run
 `cd e2e && npm ci && npx playwright install chromium firefox webkit` from the
 checkout once. `--test-file` selects an existing `*_test.rb` path relative to
 `test/`; an unknown selection fails. Omit it to run all Ruby scenarios. The
 framework discovers new Ruby test files automatically and includes the whole
-fixture suite in `framework:e2e`. `task e2e` is the separate application
-integration, not the portable fixture command.
+fixture suite in `framework:e2e`. [coverage_test.rb](test/coverage_test.rb) is
+the behavioral-coverage fixture used by `gvm_coverage.spec.ts`. `task e2e` is
+the separate application integration, not the portable fixture command.
 
 ## Paginated inspector
 

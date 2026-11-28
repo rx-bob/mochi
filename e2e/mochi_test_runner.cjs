@@ -634,6 +634,32 @@ async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
         } else if (step.operation === "press") {
           if (!host) throw new Error(`${origin}: mount a component before using press`);
           await page.keyboard.press(step.key);
+        } else if (step.operation === "dispatch") {
+          if (!host) throw new Error(`${origin}: mount a component before dispatching an event`);
+          if (typeof step.event !== "string" || step.event.length === 0) {
+            throw new Error(`${origin}: dispatch requires a non-empty event name`);
+          }
+          const target = page.locator(host).locator(step.selector.replace(/\s*>>>\s*/g, " "));
+          await target.evaluate((element, currentStep) => {
+            const init = {
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+              ...(currentStep.init || {}),
+            };
+            const name = currentStep.event;
+            const Constructor = name === "wheel"
+              ? WheelEvent
+              : name.startsWith("pointer")
+                ? PointerEvent
+                : name.startsWith("key")
+                  ? KeyboardEvent
+                  : name.startsWith("mouse") || name === "click" || name === "dblclick"
+                    ? MouseEvent
+                    : Event;
+            element.dispatchEvent(new Constructor(name, init));
+          }, step);
+          await settleFrames(page);
         } else if (["click", "fill", "focus", "assert_focused", "assert_text", "assert_state", "assert_attribute", "assert_no_attribute", "assert_value"].includes(step.operation)) {
           if (!host) throw new Error(`${origin}: mount a component before using ${step.operation}`);
           const result = await page.evaluate(inspectTarget, { tag: host, step });
@@ -823,10 +849,11 @@ async function runCase(browser, browserName, baseUrl, testCase, options = {}) {
 
 async function main() {
   const [bundleDir, planPath, browserList = "chromium,firefox,webkit", coverageOption = "coverage",
-    partialOption = "full", projectRoot = ""] = process.argv.slice(2);
+    partialOption = "full", projectRoot = "", coverageArtifactPath = coverageHelper.COVERAGE_ARTIFACT_RELATIVE_PATH] =
+    process.argv.slice(2);
   if (!bundleDir || !planPath) {
     console.error("usage: mochi_test_runner.cjs <bundle-dir> <test-plan.json> [browsers] " +
-      "[coverage|no-coverage] [full|partial] [project-root]");
+      "[coverage|no-coverage] [full|partial] [project-root] [coverage-artifact-path]");
     process.exitCode = 2;
     return;
   }
@@ -834,7 +861,7 @@ async function main() {
   const partialRun = partialOption === "partial";
   if (projectRoot) {
     try {
-      coverageHelper.removeCoverageArtifact({ projectRoot });
+      coverageHelper.removeCoverageArtifact({ projectRoot, relativePath: coverageArtifactPath });
     } catch (error) {
       console.error(error.message);
       process.exitCode = Number.isInteger(error.exitCode) ? error.exitCode : 2;
@@ -884,6 +911,7 @@ async function main() {
   });
 
   let failed = false;
+  let closeFailure = false;
   const coverageRecords = [];
   try {
     try {
@@ -935,10 +963,17 @@ async function main() {
       } finally {
         try {
           await browser.close();
+          if (process.env.MOCHI_TEST_SIMULATE_BROWSER_CLOSE_FAILURE === "1") {
+            throw new Error("simulated browser close failure");
+          }
         } catch (error) {
+          // Tests already ran and coverage was collected. Keep going so the
+          // report is written, then fail the process with the infrastructure
+          // exit code instead of discarding a valid report.
           console.error(`mochi test: ${browserName} could not close cleanly: ${error.message}`);
+          failed = true;
+          closeFailure = true;
           process.exitCode = 2;
-          return;
         }
       }
     }
@@ -956,7 +991,10 @@ async function main() {
       });
       if (projectRoot) {
         try {
-          artifactPath = coverageHelper.writeCoverageArtifact(report, { projectRoot }).relativePath;
+          artifactPath = coverageHelper.writeCoverageArtifact(report, {
+            projectRoot,
+            relativePath: coverageArtifactPath,
+          }).relativePath;
         } catch (error) {
           artifactFailure = error;
         }
@@ -973,9 +1011,10 @@ async function main() {
   if (artifactFailure) {
     console.error(artifactFailure.message);
     process.exitCode = 2;
-  } else if (failed) {
+  } else if (failed && process.exitCode !== 2) {
     process.exitCode = 1;
   }
+  if (closeFailure) process.exit(2);
 }
 
 function assertDownload(actual, step, origin) {

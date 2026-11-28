@@ -310,6 +310,68 @@ RUBY
     end
   end
 
+  it "includes a no-argument row handler in the coverage inventory" do
+    source = <<-RUBY
+class CoverageRowHandler
+  @tag_name = "coverage-row-handler"
+  @rows = [1]
+
+  def html
+    %Q{{each @rows as row}<button onclick="{choose}">{row}</button>{end}}
+  end
+
+  def choose
+    @rows.length
+  end
+end
+RUBY
+
+    path = File.join(Dir.tempdir, "mochi_coverage_row_handler_#{Random.rand(1_000_000)}.rb")
+    begin
+      result = Compiler.new.transpile_component(source, 1, path).not_nil!
+      handlers = MochiCoverage.build(result.manifest)
+        .select { |unit| unit.kind == MochiCoverage::HANDLER }
+        .map(&.id)
+
+      handlers.should contain("component:CoverageRowHandler#handler:choose")
+    ensure
+      FileUtils.rm_f(path)
+    end
+  end
+
+  it "gives identical conditional arms distinct source spans" do
+    source = <<-RUBY
+class CoverageDuplicateArms
+  @tag_name = "coverage-duplicate-arms"
+  @open = true
+
+  def html
+    %Q{
+      {if @open}
+        <span>same</span>
+      {else}
+        <span>same</span>
+      {end}
+    }
+  end
+end
+RUBY
+
+    path = File.join(Dir.tempdir, "mochi_coverage_duplicate_arms_#{Random.rand(1_000_000)}.rb")
+    begin
+      result = Compiler.new.transpile_component(source, 1, path).not_nil!
+      branches = MochiCoverage.build(result.manifest)
+        .select { |unit| unit.kind == MochiCoverage::BRANCH }
+        .map(&.source)
+
+      branches.size.should eq(2)
+      branches.map(&.line).uniq.size.should eq(2)
+      branches.map { |span| {span.line, span.column} }.uniq.size.should eq(2)
+    ensure
+      FileUtils.rm_f(path)
+    end
+  end
+
   it "changes only reordered conditional arm IDs" do
     first = MochiCoverage.build(coverage_reorder_manifest(20, 30))
     second = MochiCoverage.build(coverage_reorder_manifest(30, 20))

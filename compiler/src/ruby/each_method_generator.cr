@@ -47,7 +47,9 @@ class EachMethodGenerator
           )
         end
       end
-      row.all_events.each { |event| sections << generate_event_wrapper(event, arities) }
+      row.all_events.each do |event|
+        sections << generate_event_wrapper(event, arities) unless event.wrapper_sym == event.handler
+      end
     end
     sections.join("\n")
   end

@@ -288,7 +288,7 @@ class ComponentGenerator
         events << EventDescriptor.new(
           path,
           event.event,
-          event.actions.empty? ? event.handler : event.wrapper_sym,
+          event.wrapper_sym,
           event.args,
           component: event.component,
           modifiers: event.modifiers,
@@ -539,7 +539,7 @@ class ComponentGenerator
   private def process_branch(branch : ConditionalBranch, context : EachRowDomContext) : ConditionalBranchDescriptor
     html = self.class.escape_double_braces(branch_with_anchors(branch))
     each_result = EachProcessor.process(html, @next_each_id)
-    span = @expression_parser.locator.try(&.locate(branch.condition || branch.content))
+    span = @expression_parser.locator.try(&.locate_branch(branch.condition || branch.content))
     EachRowCompiler.validate_context_nesting(each_result.html, context, span, @expression_parser)
 
     unless each_result.each_blocks.empty?

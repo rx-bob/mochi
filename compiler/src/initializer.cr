@@ -155,7 +155,7 @@ class Initializer
 
     Open <http://127.0.0.1:27490>. The starter compiles to a GVM bundle: the loader reads a manifest, then loads each component's descriptor and `.chi` bytecode when it is used. No app-authored JavaScript is needed.
 
-    `mochi test` compiles an isolated test bundle and runs Ruby-authored scenarios in Chromium, Firefox, and WebKit. Test sources and runner files do not enter production output. Tests need Node.js, Mochi's Playwright dependencies, and installed Playwright browser binaries; install those once from the Mochi checkout with `cd e2e && npm ci && npx playwright install chromium firefox webkit`. Use `--browsers=chromium` to select an engine or `--test-file=counter_test.rb` to select a file relative to this project's `test/` directory.
+    `mochi test` compiles an isolated test bundle and runs Ruby-authored scenarios in Chromium, Firefox, and WebKit. Test sources and runner files do not enter production output. Tests need Node.js, Mochi's Playwright dependencies, and installed Playwright browser binaries; install those once from the Mochi checkout with `cd e2e && npm ci && npx playwright install chromium firefox webkit`. Use `--browsers=chromium` to select an engine or `--test-file=counter_test.rb` to select a file relative to this project's `test/` directory. Behavioral coverage is on by default: the run prints a summary and writes `coverage/mochi-coverage.json`. Pass `--no-coverage` to skip collection and leave no artifact.
 
     ```ruby
     Mochi::Test.test("counter increments") do

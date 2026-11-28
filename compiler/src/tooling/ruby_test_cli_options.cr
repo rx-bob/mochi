@@ -1,4 +1,5 @@
 require "option_parser"
+require "./coverage_paths"
 
 # Options for `mochi test`. Registered on the shared top-level parser so the
 # command keeps one help text and one unknown/missing-option behavior.
@@ -24,7 +25,7 @@ class RubyTestCliOptions
       @test_file = value
     end
 
-    parser.on("--no-coverage", "Disable behavioral coverage (on by default; writes coverage/mochi-coverage.json)") do
+    parser.on("--no-coverage", "Disable behavioral coverage (on by default; writes #{CoveragePaths::ARTIFACT_RELATIVE_PATH})") do
       @coverage = false
     end
   end

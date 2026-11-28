@@ -963,6 +963,27 @@ RUBY
       error.message.not_nil!.should contain(":8")
     end
 
+    it "rejects duplicate child event declarations in an ordinary build" do
+      source = <<-RUBY
+class DuplicateEvent
+  @tag_name = "x-duplicate-event"
+  event :select, id: Integer
+  event :select, label: String
+
+  def html
+    %Q{<button onclick="{noop}">x</button>}
+  end
+
+  def noop
+  end
+end
+RUBY
+
+      error = expect_raises(Exception) { transpile_file_source(source, "DuplicateEvent") }
+      error.message.not_nil!.should contain("event :select is declared twice")
+      error.message.not_nil!.should contain("line 3")
+    end
+
     it "rejects duplicate GVM class symbols across namespaces" do
       source = <<-RUBY
 module One

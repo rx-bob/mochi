@@ -7,6 +7,8 @@ const REPORT_SCHEMA_VERSION = 1;
 const REPORT_WARNINGS_LIMIT = 100;
 const REPORT_UNKNOWN_LIMIT = 50;
 const TEST_WARNINGS_LIMIT = 25;
+// Fallback for direct helper tests. The Crystal CLI passes its canonical
+// CoveragePaths::ARTIFACT_RELATIVE_PATH to the browser runner at runtime.
 const COVERAGE_ARTIFACT_RELATIVE_PATH = "coverage/mochi-coverage.json";
 const UNIT_KINDS = Object.freeze([
   "mount",
@@ -22,6 +24,14 @@ class CoverageInventoryError extends Error {
   constructor(message) {
     super(message);
     this.name = "CoverageInventoryError";
+    this.exitCode = 2;
+  }
+}
+
+class CoverageSchemaError extends Error {
+  constructor(path, detail) {
+    super(`mochi test: coverage artifact schema: ${path}: ${detail}`);
+    this.name = "CoverageSchemaError";
     this.exitCode = 2;
   }
 }
@@ -223,6 +233,20 @@ function validateUnit(unit, index, className, tagName, descriptorLabel) {
   if (!UNIT_KIND_SET.has(unit.kind)) {
     throw new CoverageInventoryError(
       `mochi test: coverage inventory: ${where} has unknown kind '${unit.kind}'`,
+    );
+  }
+  const suffix = unit.id.slice(`component:${className}#`.length);
+  const suffixPattern = {
+    mount: /^mount$/,
+    handler: /^handler:[^#]+$/,
+    emit: /^emit:[^#]+$/,
+    branch: /^template:branch:\d+$/,
+    row: /^template:row:\d+$/,
+    row_branch: /^template:row:\d+:branch:\d+$/,
+  }[unit.kind];
+  if (!suffixPattern.test(suffix)) {
+    throw new CoverageInventoryError(
+      `mochi test: coverage inventory: ${where} has id '${unit.id}' that does not match kind '${unit.kind}'`,
     );
   }
   if (!unit.source || typeof unit.source !== "object" || Array.isArray(unit.source)) {
@@ -597,13 +621,13 @@ function buildCoverageReport(inventory, run) {
       },
     });
 
-    addAggregate(union, status, duration, exercisedIds, assertedIds, resolved);
+    addAggregate(union, status, duration, exercisedIds, assertedIds, resolved, asserted);
     let engineAggregate = engines.get(engine);
     if (!engineAggregate) {
       engineAggregate = newAggregate();
       engines.set(engine, engineAggregate);
     }
-    addAggregate(engineAggregate, status, duration, exercisedIds, assertedIds, resolved);
+    addAggregate(engineAggregate, status, duration, exercisedIds, assertedIds, resolved, asserted);
     // Keep the report-level set linear in tests: each test contributes at most
     // its documented warning cap instead of every unknown identity it saw.
     for (const warning of cappedWarnings.values) reportWarnings.add(warning);
@@ -658,6 +682,8 @@ function buildCoverageReport(inventory, run) {
       asserted: coverageTally(union.asserted, total),
       direct_mounts: [...union.direct].sort(compareText),
       indirect_mounts: [...union.indirect].sort(compareText),
+      unattributed_assertions: union.unattributed_assertions,
+      suite_only_assertions: union.suite_only_assertions,
     },
     inventory: {
       units: total,
@@ -695,12 +721,16 @@ function newAggregate() {
     indirect: new Set(),
     tests: { passed: 0, failed: 0 },
     duration_ms: 0,
+    unattributed_assertions: 0,
+    suite_only_assertions: 0,
   };
 }
 
-function addAggregate(aggregate, status, duration, exercisedIds, assertedIds, resolved) {
+function addAggregate(aggregate, status, duration, exercisedIds, assertedIds, resolved, asserted) {
   aggregate.tests[status] += 1;
   aggregate.duration_ms += duration;
+  aggregate.unattributed_assertions += asserted.unattributed_assertions;
+  aggregate.suite_only_assertions += asserted.suite_only_assertions;
   for (const id of exercisedIds) aggregate.exercised.add(id);
   for (const id of assertedIds) aggregate.asserted.add(id);
   for (const component of resolved.direct_mounts) aggregate.direct.add(component);
@@ -775,6 +805,13 @@ function formatCoverageSummary(report, options = {}) {
   if (packages.length > 0) {
     lines.push(line("batteries", packages.map((activity) => activity.id).join(", ")));
   }
+  const warnings = Array.isArray(report.warnings) ? report.warnings : [];
+  const warningsOmitted = nonNegativeInteger(report.warnings_omitted);
+  if (warnings.length + warningsOmitted > 0) {
+    const shown = warnings.slice(0, 3);
+    const remaining = warnings.length + warningsOmitted - shown.length;
+    lines.push(line("warnings", `${shown.join("; ")}${remaining > 0 ? `; +${remaining} more` : ""}`));
+  }
   if (typeof options.reportPath === "string" && options.reportPath.length > 0) {
     lines.push(line("report", options.reportPath));
   }
@@ -814,7 +851,145 @@ function artifactReport(value) {
   return copy;
 }
 
+function validateCoverageReport(report) {
+  const fail = (where, detail) => {
+    throw new CoverageSchemaError(where, detail);
+  };
+  const object = (value, where) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) fail(where, "must be an object");
+  };
+  const array = (value, where) => {
+    if (!Array.isArray(value)) fail(where, "must be an array");
+  };
+  const string = (value, where) => {
+    if (typeof value !== "string") fail(where, "must be a string");
+  };
+  const integer = (value, where, minimum = 0) => {
+    if (!Number.isInteger(value) || value < minimum) fail(where, `must be an integer >= ${minimum}`);
+  };
+  const strings = (value, where) => {
+    array(value, where);
+    value.forEach((entry, index) => string(entry, `${where}[${index}]`));
+  };
+  const tally = (value, where) => {
+    object(value, where);
+    integer(value.units, `${where}.units`);
+    integer(value.total, `${where}.total`);
+    integer(value.percent, `${where}.percent`);
+    if (value.units > value.total) fail(`${where}.units`, "must not exceed total");
+    if (value.percent > 100) fail(`${where}.percent`, "must be <= 100");
+    strings(value.ids, `${where}.ids`);
+  };
+  const counts = (value, where) => {
+    object(value, where);
+    for (const kind of [...UNIT_KINDS, "total"]) integer(value[kind], `${where}.${kind}`);
+  };
+
+  object(report, "report");
+  if (report.schema_version !== REPORT_SCHEMA_VERSION) {
+    fail("report.schema_version", `must be ${REPORT_SCHEMA_VERSION}`);
+  }
+  if (typeof report.partial_run !== "boolean") fail("report.partial_run", "must be a boolean");
+  array(report.engines, "report.engines");
+  report.engines.forEach((engine, index) => {
+    const where = `report.engines[${index}]`;
+    object(engine, where);
+    string(engine.engine, `${where}.engine`);
+    object(engine.tests, `${where}.tests`);
+    integer(engine.tests.passed, `${where}.tests.passed`);
+    integer(engine.tests.failed, `${where}.tests.failed`);
+    tally(engine.exercised, `${where}.exercised`);
+    tally(engine.asserted, `${where}.asserted`);
+    strings(engine.direct_mounts, `${where}.direct_mounts`);
+    strings(engine.indirect_mounts, `${where}.indirect_mounts`);
+  });
+
+  object(report.union, "report.union");
+  object(report.union.tests, "report.union.tests");
+  integer(report.union.tests.passed, "report.union.tests.passed");
+  integer(report.union.tests.failed, "report.union.tests.failed");
+  tally(report.union.exercised, "report.union.exercised");
+  tally(report.union.asserted, "report.union.asserted");
+  strings(report.union.direct_mounts, "report.union.direct_mounts");
+  strings(report.union.indirect_mounts, "report.union.indirect_mounts");
+  integer(report.union.unattributed_assertions, "report.union.unattributed_assertions");
+  integer(report.union.suite_only_assertions, "report.union.suite_only_assertions");
+
+  object(report.inventory, "report.inventory");
+  integer(report.inventory.units, "report.inventory.units");
+  counts(report.inventory.counts, "report.inventory.counts");
+  array(report.inventory.components, "report.inventory.components");
+  report.inventory.components.forEach((component, index) => {
+    const where = `report.inventory.components[${index}]`;
+    object(component, where);
+    string(component.component, `${where}.component`);
+    string(component.tag, `${where}.tag`);
+    integer(component.units, `${where}.units`);
+    counts(component.counts, `${where}.counts`);
+    integer(component.exercised, `${where}.exercised`);
+    integer(component.asserted, `${where}.asserted`);
+  });
+
+  array(report.tests, "report.tests");
+  report.tests.forEach((testRecord, index) => {
+    const where = `report.tests[${index}]`;
+    object(testRecord, where);
+    string(testRecord.name, `${where}.name`);
+    string(testRecord.file, `${where}.file`);
+    integer(testRecord.line, `${where}.line`);
+    if (testRecord.status !== "passed" && testRecord.status !== "failed") {
+      fail(`${where}.status`, "must be passed or failed");
+    }
+    array(testRecord.engines, `${where}.engines`);
+    testRecord.engines.forEach((engine, engineIndex) => {
+      const engineWhere = `${where}.engines[${engineIndex}]`;
+      object(engine, engineWhere);
+      string(engine.engine, `${engineWhere}.engine`);
+      if (engine.status !== "passed" && engine.status !== "failed") {
+        fail(`${engineWhere}.status`, "must be passed or failed");
+      }
+      if (engine.duration_ms !== undefined) integer(engine.duration_ms, `${engineWhere}.duration_ms`);
+      tally(engine.exercised, `${engineWhere}.exercised`);
+      tally(engine.asserted, `${engineWhere}.asserted`);
+      strings(engine.direct_mounts, `${engineWhere}.direct_mounts`);
+      strings(engine.indirect_mounts, `${engineWhere}.indirect_mounts`);
+      array(engine.packages, `${engineWhere}.packages`);
+      engine.packages.forEach((entry, packageIndex) => {
+        object(entry, `${engineWhere}.packages[${packageIndex}]`);
+        string(entry.id, `${engineWhere}.packages[${packageIndex}].id`);
+        string(entry.kind, `${engineWhere}.packages[${packageIndex}].kind`);
+      });
+      if (typeof engine.truncated !== "boolean") fail(`${engineWhere}.truncated`, "must be a boolean");
+      strings(engine.warnings, `${engineWhere}.warnings`);
+      integer(engine.warnings_omitted, `${engineWhere}.warnings_omitted`);
+      object(engine.unknown, `${engineWhere}.unknown`);
+      for (const key of ["coverage", "assertions"]) {
+        array(engine.unknown[key], `${engineWhere}.unknown.${key}`);
+        engine.unknown[key].forEach((entry, unknownIndex) => {
+          object(entry, `${engineWhere}.unknown.${key}[${unknownIndex}]`);
+          string(entry.component, `${engineWhere}.unknown.${key}[${unknownIndex}].component`);
+          string(entry.reason, `${engineWhere}.unknown.${key}[${unknownIndex}].reason`);
+        });
+      }
+      object(engine.unknown_omitted, `${engineWhere}.unknown_omitted`);
+      integer(engine.unknown_omitted.coverage, `${engineWhere}.unknown_omitted.coverage`);
+      integer(engine.unknown_omitted.assertions, `${engineWhere}.unknown_omitted.assertions`);
+    });
+  });
+
+  array(report.packages, "report.packages");
+  report.packages.forEach((entry, index) => {
+    object(entry, `report.packages[${index}]`);
+    string(entry.id, `report.packages[${index}].id`);
+    string(entry.kind, `report.packages[${index}].kind`);
+  });
+  strings(report.warnings, "report.warnings");
+  integer(report.warnings_omitted, "report.warnings_omitted");
+  return report;
+}
+
 function writeCoverageArtifact(report, options = {}) {
+  validateCoverageReport(report);
   if (typeof options.projectRoot !== "string" || options.projectRoot.length === 0) {
     throw new CoverageArtifactError(COVERAGE_ARTIFACT_RELATIVE_PATH, new Error("project root is required"));
   }
@@ -977,6 +1152,7 @@ module.exports = {
   resolveCoverage,
   resolveAssertions,
   buildCoverageReport,
+  validateCoverageReport,
   formatCoverageSummary,
   serializeCoverageReport,
   writeCoverageArtifact,
@@ -985,6 +1161,7 @@ module.exports = {
   emptyCounts,
   CoverageInventoryError,
   CoverageArtifactError,
+  CoverageSchemaError,
   UNIT_KINDS,
   MANIFEST_SCHEMA_VERSION,
   COVERAGE_SCHEMA_VERSION,

@@ -62,6 +62,8 @@ describe Initializer do
       readme.should contain(".chi")
       readme.should contain(">>>")
       readme.should contain("npx playwright install")
+      readme.should contain("coverage/mochi-coverage.json")
+      readme.should contain("--no-coverage")
       readme.should contain("No app-authored JavaScript is needed")
       gitignore.should eq "coverage/\n"
       example.should contain("Mochi::Test.test")

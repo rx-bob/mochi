@@ -17,6 +17,17 @@ module Mochi
         record("click", { "selector" => selector.to_s })
       end
 
+      def dispatch(selector, event, init = {})
+        name = event.to_s
+        raise ArgumentError, "dispatch event must be a non-empty String" if name.empty?
+        raise ArgumentError, "dispatch init must be a Hash" unless init.is_a?(Hash)
+        record("dispatch", {
+          "selector" => test_selector(selector),
+          "event" => name,
+          "init" => init
+        })
+      end
+
       def download(selector)
         record("download", { "selector" => test_selector(selector) })
       end

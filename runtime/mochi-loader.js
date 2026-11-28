@@ -5166,9 +5166,11 @@
               element._unmount(mounted.module, mounted.instance, mounted.mountToken);
               throw error;
             }
-            recordCoverage("mount",
-              element._mochiComponent.class_name,
-              element._mochiComponent.tag_name);
+            if (state.coverage) {
+              recordCoverage("mount",
+                element._mochiComponent.class_name,
+                element._mochiComponent.tag_name);
+            }
             return mounted;
           }).catch(function (error) {
             if (mountToken === element._mochiMountToken) {
@@ -5595,7 +5597,7 @@
         }
 
         // Record before Ruby work so a handler that raises still counts.
-        recordCoverage("handler", element._mochiComponent.class_name, method);
+        recordElementCoverage("handler", element, method);
 
         var mountToken = this._mochiMountToken;
         var dragEvent = event && (event.type === "dragstart" || event.type === "dragover" || event.type === "drop");

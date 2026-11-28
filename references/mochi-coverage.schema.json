@@ -1,0 +1,483 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yampug/mochi/references/mochi-coverage.schema.json",
+  "title": "Mochi behavioral coverage artifact",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "partial_run",
+    "engines",
+    "union",
+    "inventory",
+    "tests",
+    "packages",
+    "warnings",
+    "warnings_omitted"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "partial_run": {
+      "type": "boolean"
+    },
+    "engines": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/engineAggregate"
+      }
+    },
+    "union": {
+      "$ref": "#/$defs/union"
+    },
+    "inventory": {
+      "$ref": "#/$defs/inventory"
+    },
+    "tests": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/testRecord"
+      }
+    },
+    "packages": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/package"
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "warnings_omitted": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "counts": {
+      "type": "object",
+      "required": [
+        "mount",
+        "handler",
+        "emit",
+        "branch",
+        "row",
+        "row_branch",
+        "total"
+      ],
+      "properties": {
+        "mount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "handler": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "emit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "branch": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "row": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "row_branch": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "tally": {
+      "type": "object",
+      "required": [
+        "units",
+        "total",
+        "percent",
+        "ids"
+      ],
+      "properties": {
+        "units": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "percent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "testCounts": {
+      "type": "object",
+      "required": [
+        "passed",
+        "failed"
+      ],
+      "properties": {
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "engineAggregate": {
+      "type": "object",
+      "required": [
+        "engine",
+        "tests",
+        "exercised",
+        "asserted",
+        "direct_mounts",
+        "indirect_mounts"
+      ],
+      "properties": {
+        "engine": {
+          "type": "string"
+        },
+        "tests": {
+          "$ref": "#/$defs/testCounts"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "exercised": {
+          "$ref": "#/$defs/tally"
+        },
+        "asserted": {
+          "$ref": "#/$defs/tally"
+        },
+        "direct_mounts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "indirect_mounts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "union": {
+      "type": "object",
+      "required": [
+        "tests",
+        "exercised",
+        "asserted",
+        "direct_mounts",
+        "indirect_mounts",
+        "unattributed_assertions",
+        "suite_only_assertions"
+      ],
+      "properties": {
+        "tests": {
+          "$ref": "#/$defs/testCounts"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "exercised": {
+          "$ref": "#/$defs/tally"
+        },
+        "asserted": {
+          "$ref": "#/$defs/tally"
+        },
+        "direct_mounts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "indirect_mounts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unattributed_assertions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "suite_only_assertions": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "inventory": {
+      "type": "object",
+      "required": [
+        "units",
+        "counts",
+        "components"
+      ],
+      "properties": {
+        "units": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "counts": {
+          "$ref": "#/$defs/counts"
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "component",
+              "tag",
+              "units",
+              "counts",
+              "exercised",
+              "asserted"
+            ],
+            "properties": {
+              "component": {
+                "type": "string"
+              },
+              "tag": {
+                "type": "string"
+              },
+              "units": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "counts": {
+                "$ref": "#/$defs/counts"
+              },
+              "exercised": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "asserted": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "package": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "unknown": {
+      "type": "object",
+      "required": [
+        "component",
+        "reason"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "component": {
+          "type": "string"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "testEngine": {
+      "type": "object",
+      "required": [
+        "engine",
+        "status",
+        "exercised",
+        "asserted",
+        "direct_mounts",
+        "indirect_mounts",
+        "packages",
+        "truncated",
+        "warnings",
+        "warnings_omitted",
+        "unknown",
+        "unknown_omitted"
+      ],
+      "properties": {
+        "engine": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed"
+          ]
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "exercised": {
+          "$ref": "#/$defs/tally"
+        },
+        "asserted": {
+          "$ref": "#/$defs/tally"
+        },
+        "direct_mounts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "indirect_mounts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/package"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "warnings_omitted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "object",
+          "required": [
+            "coverage",
+            "assertions"
+          ],
+          "properties": {
+            "coverage": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/unknown"
+              }
+            },
+            "assertions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/unknown"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "unknown_omitted": {
+          "type": "object",
+          "required": [
+            "coverage",
+            "assertions"
+          ],
+          "properties": {
+            "coverage": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "assertions": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "testRecord": {
+      "type": "object",
+      "required": [
+        "name",
+        "file",
+        "line",
+        "status",
+        "engines"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed"
+          ]
+        },
+        "engines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/testEngine"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

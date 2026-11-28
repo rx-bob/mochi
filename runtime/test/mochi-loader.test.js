@@ -4,6 +4,8 @@ const path = require("node:path");
 const { JSDOM } = require("jsdom");
 
 const LOADER_PATH = path.join(__dirname, "..", "mochi-loader.js");
+const BASE_SET_TIMEOUT = global.setTimeout;
+const BASE_SET_INTERVAL = global.setInterval;
 // Must match the VM's nil binding marker. Nil and empty string stay distinct.
 const NIL = "\uE004";
 
@@ -501,6 +503,15 @@ function fakeModule(log, capacityProfile) {
   return module;
 }
 
+function coverageDomSnapshot(node) {
+  return {
+    tag: node.nodeName,
+    attributes: Array.from(node.attributes || []).map((attribute) => [attribute.name, attribute.value]),
+    children: Array.from(node.children || []).map(coverageDomSnapshot),
+    shadow: node.shadowRoot ? coverageDomSnapshot(node.shadowRoot) : null,
+  };
+}
+
 async function setup(components, options) {
   options = options || {};
   const dom = new JSDOM(
@@ -590,6 +601,34 @@ async function setup(components, options) {
     }
     return { ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer };
   };
+
+  global.setTimeout = BASE_SET_TIMEOUT;
+  global.setInterval = BASE_SET_INTERVAL;
+  if (options.coverageProbe === true) {
+    log.coverageProbe = { observers: 0, timeouts: 0, intervals: 0, fetches: 0 };
+    const RealObserver = global.MutationObserver;
+    global.MutationObserver = class extends RealObserver {
+      constructor(callback, observerOptions) {
+        super(callback, observerOptions);
+        log.coverageProbe.observers += 1;
+      }
+    };
+    const realSetTimeout = global.setTimeout;
+    global.setTimeout = function (...args) {
+      log.coverageProbe.timeouts += 1;
+      return realSetTimeout(...args);
+    };
+    const realSetInterval = global.setInterval;
+    global.setInterval = function (...args) {
+      log.coverageProbe.intervals += 1;
+      return realSetInterval(...args);
+    };
+    const realFetch = global.fetch;
+    global.fetch = function (...args) {
+      log.coverageProbe.fetches += 1;
+      return realFetch(...args);
+    };
+  }
 
   if (options.coverage === true) global.__MOCHI_COVERAGE__ = true;
   else delete global.__MOCHI_COVERAGE__;
@@ -706,6 +745,59 @@ test("coverage stays empty when disabled across mount, click, branch, and row ac
     packages: [],
     truncated: false,
   });
+});
+
+test("enabling coverage does not add DOM, observer, timer, or fetch activity", async () => {
+  const disabled = await setup([COMPONENT], { coverageProbe: true });
+  const disabledElement = disabled.dom.window.document.createElement("my-counter");
+  disabled.dom.window.document.body.appendChild(disabledElement);
+  await disabledElement._mochiReady;
+  await new Promise((resolve) => BASE_SET_TIMEOUT(resolve, 10));
+  const disabledSnapshot = coverageDomSnapshot(disabled.dom.window.document.documentElement);
+  const disabledProbe = { ...disabled.log.coverageProbe };
+  const disabledFetches = disabled.log.fetches.slice();
+
+  const enabled = await setup([COMPONENT], { coverage: true, coverageProbe: true });
+  const enabledElement = enabled.dom.window.document.createElement("my-counter");
+  enabled.dom.window.document.body.appendChild(enabledElement);
+  await enabledElement._mochiReady;
+  await new Promise((resolve) => BASE_SET_TIMEOUT(resolve, 10));
+  const enabledSnapshot = coverageDomSnapshot(enabled.dom.window.document.documentElement);
+
+  assert.equal(enabled.loader.coverageEnabled, true);
+  assert.deepEqual(enabledSnapshot, disabledSnapshot);
+  assert.deepEqual(enabled.log.coverageProbe, disabledProbe);
+  assert.deepEqual(enabled.log.fetches, disabledFetches);
+});
+
+test("coverage records wheel and pointermove handlers before Ruby work", async () => {
+  const component = {
+    ...COMPONENT,
+    tag_name: "coverage-pointer",
+    class_name: "CoveragePointer",
+    html_template: '<div class="surface" data-mochi-wheel="wheel_seen" data-mochi-pointermove="pointer_seen"></div>',
+    bindings: [],
+    events: [
+      { path: [0], event: "wheel", method_sym: "wheel_seen", args: [] },
+      { path: [0], event: "pointermove", method_sym: "pointer_seen", args: [] },
+    ],
+  };
+  const { loader, dom } = await setup([component], { coverage: true });
+  const element = dom.window.document.createElement("coverage-pointer");
+  dom.window.document.body.appendChild(element);
+  await element._mochiReady;
+  const surface = element.shadowRoot.querySelector(".surface");
+  surface.dispatchEvent(new dom.window.Event("wheel", { bubbles: true, composed: true }));
+  surface.dispatchEvent(new dom.window.Event("pointermove", { bubbles: true, composed: true }));
+  await new Promise((resolve) => setTimeout(resolve, 40));
+
+  assert.deepEqual(
+    loader.takeCoverage().events
+      .filter((event) => event.kind === "handler")
+      .map((event) => event.method)
+      .sort(),
+    ["pointer_seen", "wheel_seen"],
+  );
 });
 
 test("coverage records each join identity once per drain", async () => {
@@ -971,6 +1063,17 @@ test("coverage records handlers that run with prevent, stop, and self modifiers"
   assert.deepEqual(
     loader.takeCoverage().events.filter((event) => event.kind === "handler"),
     [{ kind: "handler", component: "MyCounter", method: "increment" }],
+  );
+
+  const child = document.createElement("span");
+  button.appendChild(child);
+  const childClick = new MouseEvent("click", { bubbles: true, cancelable: true, composed: true });
+  child.dispatchEvent(childClick);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(
+    loader.takeCoverage().events.filter((event) => event.kind === "handler"),
+    [],
   );
 });
 

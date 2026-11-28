@@ -47,7 +47,7 @@ class EachRowCompiler
     item_name = block.loop_def.item_name
     declared_index = block.loop_def.index_name
     index_name = declared_index || "index"
-    row_span = parser.locator.try(&.locate(block.loop_def.array_name))
+    row_span = parser.locator.try(&.locate_row(block.loop_def.array_name))
     if item_name == index_name
       raise TemplateExpressionError.new(
         "each item and index must have different names, got #{item_name.inspect}",
@@ -157,6 +157,19 @@ class EachRowCompiler
         )
         %(data-mochi-#{call.event}="#{wrapper}"#{EventArgumentExtractor.render_modifiers(call)})
       else
+        # A no-argument row event still needs an inventory entry so runtime
+        # coverage can join the handler method it records. It has no wrapper.
+        row_events << EachRowEventDescriptor.new(
+          call.event,
+          handler,
+          handler,
+          [] of EventArgumentDescriptor,
+          scope.dup,
+          call.span,
+          call.component?,
+          call.modifiers,
+          [] of EventAction
+        )
         %(data-mochi-#{call.event}="#{handler}"#{EventArgumentExtractor.render_modifiers(call)})
       end
     end
@@ -221,7 +234,7 @@ class EachRowCompiler
       conditions = block.branches.map(&.condition)
       conditions.each { |condition| parser.validate_source!(condition, "row condition") if condition }
       branches = block.branches.map do |branch|
-        span = parser.locator.try(&.locate(branch.condition || branch.content)) || row_span
+        span = parser.locator.try(&.locate_branch(branch.condition || branch.content)) || row_span
         compile_fragment(branch.content, ids.take, parser, scope, branch_context, ids, span)
       end
       EachRowConditional.new(id, conditions, branches, parser.locator.try(&.locate(block.condition)))

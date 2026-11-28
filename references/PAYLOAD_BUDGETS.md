@@ -57,13 +57,13 @@ WASM from the current shared worktree:
 
 | Set | Raw bytes | Gzip bytes | Files |
 | --- | ---: | ---: | ---: |
-| Core runtime | 438,430 | 133,577 | 3 |
-| Minimal initial | 442,108 | 135,282 | 7 |
-| Feature initial | 442,920 | 135,469 | 7 |
+| Core runtime | 438,464 | 133,585 | 3 |
+| Minimal initial | 442,142 | 135,290 | 7 |
+| Feature initial | 442,954 | 135,477 | 7 |
 | Later feature load | 15,281 | 4,821 | 4 |
-| Feature total | 458,201 | 140,290 | 11 |
-| Network initial | 447,243 | 136,780 | 8 |
-| Network total | 447,243 | 136,780 | 8 |
+| Feature total | 458,235 | 140,298 | 11 |
+| Network initial | 447,277 | 136,788 | 8 |
+| Network total | 447,277 | 136,788 | 8 |
 
 ### Behavioral coverage hooks (E2.S5)
 
@@ -104,6 +104,16 @@ package list to contain that dependency while excluding the component package.
 The core and every core-containing fixture baseline increase by this exact
 loader delta. WASM, JS glue, descriptors, optional adapters, and optional
 packages are unchanged.
+
+### Disabled mount hook guard (al-dente verification)
+
+The mount hook now checks `state.coverage` before reading
+`element._mochiComponent`, matching the handler hook. This keeps disabled
+collection to one null check and prevents a dereference from turning a missing
+component record into a mount failure. The loader grows **34 raw / 8 gzip
+bytes**, from 243,495 / 51,819 to 243,529 / 51,827. The core and every
+core-containing fixture baseline increase by that same loader delta. WASM, JS
+glue, descriptors, optional adapters, and optional packages are unchanged.
 
 ### Stable generated host bridge properties (Ruby reliability audit)
 

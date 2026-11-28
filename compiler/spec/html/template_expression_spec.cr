@@ -69,6 +69,22 @@ describe TemplateExpressionParser do
     arguments.should eq([%q('tr_9f2a'), "format(1, 2)", %q('a,b')])
   end
 
+  it "keeps duplicate conditional and row text on separate source spans" do
+    source = "before <span>same</span> middle <span>same</span> after"
+    locator = TemplateSourceLocator.new(source, "lib/duplicate.rb")
+
+    first_branch = locator.locate_branch("<span>same</span>")
+    second_branch = locator.locate_branch("<span>same</span>")
+    first_branch.column.should eq(source.index("<span>same</span>").not_nil! + 1)
+    second_branch.column.should eq(source.rindex("<span>same</span>").not_nil! + 1)
+    first_branch.column.should_not eq(second_branch.column)
+
+    row_source = "rows1 rows2 rows1 rows2"
+    row_locator = TemplateSourceLocator.new(row_source, "lib/rows.rb")
+    row_locator.locate_row("rows1").column.should eq(1)
+    row_locator.locate_row("rows1").column.should eq(13)
+  end
+
   it "reports the original file line and column for a malformed expression" do
     source = <<-RUBY
 class Screen

@@ -10,6 +10,7 @@ const {
   resolveCoverage,
   resolveAssertions,
   buildCoverageReport,
+  validateCoverageReport,
   formatCoverageSummary,
   serializeCoverageReport,
   writeCoverageArtifact,
@@ -24,6 +25,30 @@ const {
   COVERAGE_ARTIFACT_RELATIVE_PATH,
 } = require("../../e2e/mochi_coverage.cjs");
 
+function emptyCoverageReport() {
+  const counts = { mount: 0, handler: 0, emit: 0, branch: 0, row: 0, row_branch: 0, total: 0 };
+  const tally = { units: 0, total: 0, percent: 0, ids: [] };
+  return {
+    schema_version: REPORT_SCHEMA_VERSION,
+    partial_run: false,
+    engines: [],
+    union: {
+      tests: { passed: 0, failed: 0 },
+      exercised: { ...tally, ids: [] },
+      asserted: { ...tally, ids: [] },
+      direct_mounts: [],
+      indirect_mounts: [],
+      unattributed_assertions: 0,
+      suite_only_assertions: 0,
+    },
+    inventory: { units: 0, counts, components: [] },
+    tests: [],
+    packages: [],
+    warnings: [],
+    warnings_omitted: 0,
+  };
+}
+
 test("inventory includes every descriptor, including a component no test mounts", () => {
   const inspectorUnits = [
     unit("component:InspectorRoot#mount", "mount"),
@@ -34,7 +59,7 @@ test("inventory includes every descriptor, including a component no test mounts"
       branch_index: 0,
     }, 8),
     unit("component:InspectorRoot#template:row:1", "row", { block_id: 0 }, 10),
-    unit("component:InspectorRoot#template:row_branch:1", "row_branch", {
+    unit("component:InspectorRoot#template:row:1:branch:0", "row_branch", {
       block_id: 0,
       conditional_id: 2,
       branch_index: 0,
@@ -124,7 +149,7 @@ test("inventory includes every descriptor, including a component no test mounts"
           conditional_id: 2,
           branch_index: 0,
         })].id,
-        "component:InspectorRoot#template:row_branch:1",
+        "component:InspectorRoot#template:row:1:branch:0",
       );
 
       assert.deepEqual(inventory.packages, [
@@ -158,6 +183,30 @@ test("malformed coverage data fails with the component and descriptor path", () 
   );
 });
 
+test("malformed unit IDs fail instead of accepting an unknown suffix", () => {
+  withBundle(
+    [{
+      tag: "broken",
+      className: "Broken",
+      units: [unit("component:Broken#template:row_branch:1", "row_branch", {
+        block_id: 0,
+        conditional_id: 1,
+        branch_index: 0,
+      })],
+    }],
+    {},
+    (root) => {
+      assert.throws(() => buildInventory(root), (error) => {
+        assert.ok(error instanceof CoverageInventoryError);
+        assert.equal(error.exitCode, 2);
+        assert.match(error.message, /Broken/);
+        assert.match(error.message, /does not match kind 'row_branch'/);
+        return true;
+      });
+    },
+  );
+});
+
 test("missing coverage data fails instead of reporting zero units", () => {
   withBundle(
     [{ tag: "uninstrumented", className: "Uninstrumented", coverage: undefined }],
@@ -185,7 +234,7 @@ test("resolver joins every unit kind and dedupes repeated events", () => {
       branch_index: 0,
     }, 8),
     unit("component:InspectorRoot#template:row:1", "row", { block_id: 0 }, 10),
-    unit("component:InspectorRoot#template:row_branch:1", "row_branch", {
+    unit("component:InspectorRoot#template:row:1:branch:0", "row_branch", {
       block_id: 0,
       conditional_id: 2,
       branch_index: 0,
@@ -224,7 +273,7 @@ test("resolver joins every unit kind and dedupes repeated events", () => {
           "component:InspectorRoot#mount",
           "component:InspectorRoot#template:branch:2",
           "component:InspectorRoot#template:row:1",
-          "component:InspectorRoot#template:row_branch:1",
+          "component:InspectorRoot#template:row:1:branch:0",
         ],
       });
       assert.deepEqual(result.unknown, []);
@@ -618,6 +667,8 @@ test("report aggregates overlapping engines against the inventory denominator", 
       });
       assert.deepEqual(report.union.direct_mounts, ["ParentRoot"]);
       assert.deepEqual(report.union.indirect_mounts, ["ChildBadge"]);
+      assert.equal(report.union.unattributed_assertions, 1);
+      assert.equal(report.union.suite_only_assertions, 1);
 
       assert.deepEqual(report.engines.map((engine) => engine.engine), ["chromium", "firefox"]);
       const chromium = report.engines[0];
@@ -862,6 +913,34 @@ test("summary marks partial runs and stays silent when coverage is disabled", ()
   assert.equal(formatCoverageSummary(null), "");
 });
 
+test("summary surfaces unknown identities and report warnings", () => {
+  const report = {
+    partial_run: false,
+    union: {
+      tests: { passed: 1, failed: 0 },
+      duration_ms: 1000,
+      exercised: { units: 1, total: 2, percent: 50, ids: ["component:A#mount"] },
+      asserted: { units: 1, total: 2, percent: 50, ids: ["component:A#mount"] },
+    },
+    engines: [{
+      engine: "chromium",
+      exercised: { units: 1, total: 2, percent: 50 },
+      asserted: { units: 1, total: 2, percent: 50 },
+    }],
+    packages: [],
+    warnings: [
+      "coverage: unknown coverage component 'Ghost'",
+      "coverage: unknown coverage handler 'missing'",
+      "coverage: unknown assertion component 'Ghost'",
+      "coverage: unknown assertion component 'Other'",
+    ],
+    warnings_omitted: 2,
+  };
+
+  assert.match(formatCoverageSummary(report),
+    /^  warnings     coverage: unknown coverage component 'Ghost'; coverage: unknown coverage handler 'missing'; coverage: unknown assertion component 'Ghost'; \+3 more$/m);
+});
+
 test("summary sorts top gaps and caps them at five", () => {
   const report = {
     partial_run: false,
@@ -947,12 +1026,7 @@ test("artifact writer replaces its target atomically and preserves unrelated fil
   try {
     fs.mkdirSync(coverageDir);
     fs.writeFileSync(keep, "keep\n");
-    const first = {
-      schema_version: REPORT_SCHEMA_VERSION,
-      partial_run: false,
-      warnings: [],
-      warnings_omitted: 0,
-    };
+    const first = emptyCoverageReport();
 
     const result = writeCoverageArtifact(first, { projectRoot: root });
     assert.equal(result.relativePath, COVERAGE_ARTIFACT_RELATIVE_PATH);
@@ -1041,7 +1115,7 @@ test("artifact writer reports a read-only target without truncating the previous
     fs.chmodSync(coverageDir, 0o555);
 
     assert.throws(
-      () => writeCoverageArtifact({ schema_version: REPORT_SCHEMA_VERSION }, { projectRoot: root }),
+      () => writeCoverageArtifact(emptyCoverageReport(), { projectRoot: root }),
       (error) => {
         assert.ok(error instanceof CoverageArtifactError);
         assert.equal(error.exitCode, 2);
@@ -1066,7 +1140,7 @@ test("artifact writer reports a directory target and removes its temporary file"
     fs.mkdirSync(path.join(coverageDir, "mochi-coverage.json"), { recursive: true });
 
     assert.throws(
-      () => writeCoverageArtifact({ schema_version: REPORT_SCHEMA_VERSION }, { projectRoot: root }),
+      () => writeCoverageArtifact(emptyCoverageReport(), { projectRoot: root }),
       (error) => {
         assert.ok(error instanceof CoverageArtifactError);
         assert.equal(error.exitCode, 2);
@@ -1223,6 +1297,57 @@ test("200-test aggregation stays linear and references inventory unit IDs", () =
       assert.ok(serialized.length < halfSize * 2.2, `${halfSize} -> ${serialized.length}`);
     },
   );
+});
+
+test("large aggregation completes within a linear time budget", () => {
+  const units = Array.from({ length: 250 }, (_, index) => unit(
+    `component:ScaleRoot#handler:m${index}`,
+    "handler",
+    { method: `m${index}` },
+    index + 2,
+  ));
+  withBundle([{ tag: "scale-root", className: "ScaleRoot", units }], {}, (root) => {
+    const inventory = buildInventory(root);
+    const events = units.map((entry) => ({
+      kind: "handler",
+      component: "ScaleRoot",
+      method: entry.method,
+    }));
+    const records = Array.from({ length: 200 }, (_, index) => ({
+      engine: "chromium",
+      test: { name: `large ${index}`, file: "test/large_test.rb", line: index + 1 },
+      status: "passed",
+      coverage: { events, assertions: { components: [] }, packages: [], truncated: false },
+    }));
+
+    const started = Date.now();
+    const report = buildCoverageReport(inventory, { records });
+    const elapsed = Date.now() - started;
+
+    assert.equal(report.union.exercised.units, 250);
+    assert.equal(report.tests.length, 200);
+    assert.ok(elapsed < 5_000, `250 units x 200 tests took ${elapsed}ms`);
+  });
+});
+
+test("schema validator accepts a built report and rejects a missing union", () => {
+  withBundle([{ tag: "scale-root", className: "ScaleRoot", units: [unit("component:ScaleRoot#mount", "mount")] }], {}, (root) => {
+    const inventory = buildInventory(root);
+    const report = buildCoverageReport(inventory, {
+      records: [{
+        engine: "chromium",
+        test: { name: "schema", file: "test/schema_test.rb", line: 1 },
+        status: "passed",
+        coverage: { events: [{ kind: "mount", component: "ScaleRoot", direct: true }], assertions: null },
+      }],
+    });
+
+    assert.equal(validateCoverageReport(report), report);
+    assert.throws(
+      () => validateCoverageReport({ ...report, union: undefined }),
+      /coverage artifact schema: report.union/,
+    );
+  });
 });
 
 test("assertion resolver rejects a missing inventory", () => {

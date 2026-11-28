@@ -49,6 +49,18 @@ function coverageRecord(artifact: any): any {
   return artifact.tests.find((record: any) => record.file === `test/${coverageTest}`);
 }
 
+function summaryTally(output: string, label: string): { units: number; total: number; percent: number } {
+  const match = output.match(new RegExp(`^\\s+${label}\\s+(\\d+)/(\\d+) units \\((\\d+)%\\)$`, "m"));
+  if (!match) throw new Error(`missing ${label} summary line in:\\n${output}`);
+  return { units: Number(match[1]), total: Number(match[2]), percent: Number(match[3]) };
+}
+
+function summaryTests(output: string): { passed: number; failed: number } {
+  const match = output.match(/^\s+tests\s+(\d+) passed, (\d+) failed/m);
+  if (!match) throw new Error(`missing tests summary line in:\\n${output}`);
+  return { passed: Number(match[1]), failed: Number(match[2]) };
+}
+
 test("default run records every v1 signal and credits the child assertion", async () => {
   test.setTimeout(180_000);
   let artifact: any = null;
@@ -62,6 +74,17 @@ test("default run records every v1 signal and credits the child assertion", asyn
   expect(artifact.partial_run).toBe(false);
   expect(output).toContain("Coverage (behavioral)");
   expect(output).toContain("coverage/mochi-coverage.json");
+  expect(summaryTests(output)).toEqual(artifact.union.tests);
+  expect(summaryTally(output, "exercised")).toEqual({
+    units: artifact.union.exercised.units,
+    total: artifact.union.exercised.total,
+    percent: artifact.union.exercised.percent,
+  });
+  expect(summaryTally(output, "asserted")).toEqual({
+    units: artifact.union.asserted.units,
+    total: artifact.union.asserted.total,
+    percent: artifact.union.asserted.percent,
+  });
 
   const record = coverageRecord(artifact);
   expect(record).toBeTruthy();
@@ -74,11 +97,56 @@ test("default run records every v1 signal and credits the child assertion", asyn
   expect(engine.direct_mounts).toEqual(["NestedFormRoot"]);
   expect(engine.indirect_mounts).toEqual(["FieldEditor"]);
 
+  const probeRecord = artifact.tests.find((record: any) => record.name.includes("coverage probe"));
+  const probeEngine = probeRecord.engines[0];
+  expect(probeEngine.direct_mounts).toEqual(["CoverageProbe"]);
+  expect(probeEngine.indirect_mounts).toEqual([]);
+  expect(probeEngine.exercised.ids).toEqual(expect.arrayContaining([
+    "component:CoverageProbe#handler:wheel_seen",
+    "component:CoverageProbe#handler:pointer_seen",
+    "component:CoverageProbe#handler:self_seen",
+  ]));
+
+  const routeRecord = artifact.tests.find((record: any) => record.name.includes("coverage route"));
+  const routeEngine = routeRecord.engines[0];
+  expect(routeEngine.direct_mounts).toEqual(["CoverageRouteRoot"]);
+  expect(routeEngine.indirect_mounts).toEqual(["CoverageRouteChild"]);
+  expect(routeEngine.exercised.ids).toContain("component:CoverageRouteChild#mount");
+  expect(engine.unknown.coverage).toEqual([]);
+  expect(engine.unknown.assertions).toEqual([]);
+  expect(artifact.warnings).toEqual([]);
+  expect(artifact.union.unattributed_assertions).toBe(0);
+  expect(artifact.union.suite_only_assertions).toBe(0);
+
   const nested = artifact.inventory.components.find((component: any) => component.component === "NestedFormRoot");
   const editor = artifact.inventory.components.find((component: any) => component.component === "FieldEditor");
+  const routeChild = artifact.inventory.components.find((component: any) => component.component === "CoverageRouteChild");
+  const neverMounted = artifact.inventory.components.find((component: any) => component.component === "InspectorRoot");
   expect(nested.counts).toMatchObject({ mount: 1, emit: 0, branch: 2, row: 2 });
   expect(editor.counts).toMatchObject({ mount: 1, emit: 3, branch: 1 });
+  expect(routeChild.exercised).toBe(1);
+  expect(routeChild.asserted).toBe(1);
+  expect(neverMounted.exercised).toBe(0);
+  expect(neverMounted.asserted).toBe(0);
   expect(fs.existsSync(path.join(fixture, "coverage"))).toBe(false);
+});
+
+test("browser close failure still writes collected coverage", () => {
+  test.setTimeout(180_000);
+  withRubyProject(fixture, (project) => {
+    const result = runMochiTest(project, ["--browsers=chromium"], {
+      env: { ...process.env, MOCHI_TEST_SIMULATE_BROWSER_CLOSE_FAILURE: "1" },
+    });
+    const artifact = readArtifact(project);
+
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("simulated browser close failure");
+    expect(result.stdout).toContain("PASS [chromium]");
+    expect(result.stdout).toContain("Coverage (behavioral)");
+    expect(artifact).not.toBeNull();
+    expect(artifact.schema_version).toBe(1);
+    expect(artifact.union.exercised.units).toBeGreaterThan(0);
+  }, { prepareProject: onlyCoverageTest });
 });
 
 test("--test-file marks the report partial", async () => {
@@ -90,7 +158,7 @@ test("--test-file marks the report partial", async () => {
 
   expect(artifact).not.toBeNull();
   expect(artifact.partial_run).toBe(true);
-  expect(artifact.tests).toHaveLength(1);
+  expect(artifact.tests).toHaveLength(3);
   expect(coverageRecord(artifact)).toBeTruthy();
   expect(output).toContain("Partial coverage (behavioral)");
 });
@@ -199,7 +267,7 @@ test("a second identical run replaces the first artifact without truncation", ()
     const firstBytes = fs.readFileSync(file, "utf8");
     const firstArtifact = JSON.parse(firstBytes);
     expect(firstArtifact.schema_version).toBe(1);
-    expect(firstArtifact.tests).toHaveLength(1);
+    expect(firstArtifact.tests).toHaveLength(3);
 
     const second = runMochiTest(project, ["--browsers=chromium"]);
     expect(second.status, second.stderr).toBe(0);
@@ -208,7 +276,7 @@ test("a second identical run replaces the first artifact without truncation", ()
 
     expect(secondBytes).toBe(firstBytes);
     expect(secondArtifact.schema_version).toBe(1);
-    expect(secondArtifact.tests).toHaveLength(1);
+    expect(secondArtifact.tests).toHaveLength(3);
     expect(secondArtifact.tests[0].engines).toHaveLength(1);
     expect(secondArtifact.tests[0].engines[0].exercised.units).toBeGreaterThan(0);
     expect(fs.readdirSync(path.dirname(file)).filter((name) => name.startsWith(".mochi-coverage-")))
@@ -282,7 +350,7 @@ test("three-engine run reports per-engine totals and a deduplicated union", asyn
   expect(output).toContain("PASS [webkit]");
 
   for (const engine of artifact.engines) {
-    expect(engine.tests.passed).toBe(1);
+    expect(engine.tests.passed).toBe(3);
     expect(engine.exercised.units).toBeGreaterThan(0);
     expect(engine.exercised.ids).toContain("component:NestedFormRoot#mount");
   }
@@ -290,5 +358,5 @@ test("three-engine run reports per-engine totals and a deduplicated union", asyn
   const union = new Set(artifact.engines.flatMap((engine: any) => engine.exercised.ids));
   expect([...artifact.union.exercised.ids].sort()).toEqual([...union].sort());
   expect(artifact.union.exercised.units).toBe(union.size);
-  expect(artifact.union.tests.passed).toBe(1);
+  expect(artifact.union.tests.passed).toBe(3);
 });

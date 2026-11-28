@@ -2,6 +2,7 @@ require "file_utils"
 require "json"
 require "path"
 require "random"
+require "./coverage_paths"
 require "./installation_paths"
 
 class RubyTestRunner
@@ -11,7 +12,7 @@ class RubyTestRunner
 
   def run(project_path : String, browsers = "chromium,firefox,webkit", test_file : String? = nil, coverage : Bool = true) : Int32
     project_root = File.expand_path(project_path)
-    artifact_path = File.join(project_root, "coverage", "mochi-coverage.json")
+    artifact_path = File.join(project_root, CoveragePaths::ARTIFACT_RELATIVE_PATH)
     begin
       # A failed run must not leave an earlier report looking current. Delete
       # only a regular file: a directory is a real write error the runner must
@@ -90,7 +91,8 @@ class RubyTestRunner
       browser_status = Process.run(
         command: "node",
         args: [runner_path, bundle_dir, plan_path, selected.join(","),
-               coverage ? "coverage" : "no-coverage", test_file ? "partial" : "full", project_root],
+               coverage ? "coverage" : "no-coverage", test_file ? "partial" : "full", project_root,
+               CoveragePaths::ARTIFACT_RELATIVE_PATH],
         chdir: workspace,
         env: env,
         output: STDOUT,
