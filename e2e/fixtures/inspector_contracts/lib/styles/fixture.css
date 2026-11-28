@@ -1,0 +1,7 @@
+/* Shared fragment for the inspector contracts fixture. It proves a build with
+   shared styles keeps the overlay pixel-identical to the untouched app. */
+.frame {
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  margin: 0;
+  padding: 0;
+}
