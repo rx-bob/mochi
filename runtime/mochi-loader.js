@@ -57,6 +57,8 @@
     hostAdapters: new Map(),
     hostAdapterRegistrations: new Map(),
     loadingHostAdapterUrl: null,
+    inspectorAttachPromise: null,
+    inspectorAttachManifestUrl: null,
     pendingHostRequests: new Map(),
     internCache: new Map(),
     tags: new Set(),
@@ -5854,6 +5856,14 @@
       throw new Error("mochi-loader: manifest " + manifestUrl +
         " has an invalid formatting adapter location");
     }
+    // The inspector is an optional build artifact, so absence is the normal
+    // production case. It is still a local file: a manifest may not pull
+    // developer tooling from a scheme or protocol-relative URL.
+    if (manifest.inspector_host !== undefined && !localAdapterLocation(manifest.inspector_host)) {
+      throw new Error("mochi-loader: manifest " + manifestUrl +
+        " has an invalid inspector adapter location " + JSON.stringify(manifest.inspector_host) +
+        "; expected a local file name such as \"mochi-inspector.js\"");
+    }
     if (manifest.capabilities !== undefined) {
       if (!manifest.capabilities || typeof manifest.capabilities !== "object" ||
           Array.isArray(manifest.capabilities)) {
@@ -5927,6 +5937,44 @@
     return manifest;
   }
 
+  // Optional developer overlay. A production bundle omits `inspector_host`, so
+  // this path is unreachable there: no request, no global access. Component
+  // definition never waits for the load; a failed fetch, a throwing attach(),
+  // or a rejected promise from an asynchronous attach() only warns, because
+  // developer tooling must not break application boot.
+  function attachInspector(manifest, manifestUrl) {
+    if (state.inspectorAttachPromise && state.inspectorAttachManifestUrl === manifestUrl) {
+      return state.inspectorAttachPromise;
+    }
+    var inspectorUrl = absoluteUrl(manifest.inspector_host, manifestUrl);
+    var promise = (async function () {
+      // The factory seam returns the module directly; otherwise the module is
+      // already registered as a global, and only then is a script needed. Both
+      // resolve to one attach, never two.
+      var inspector = loader.hostModuleFactory
+        ? await loader.hostModuleFactory(inspectorUrl)
+        : null;
+      if (!inspector) inspector = global.MochiInspector || null;
+      if (!inspector && !loader.hostModuleFactory) {
+        await loadScript(inspectorUrl);
+        inspector = global.MochiInspector || null;
+      }
+      if (!inspector || typeof inspector.attach !== "function") {
+        throw new Error("the module did not expose attach()");
+      }
+      // Awaited only to fold a rejected promise from an asynchronous attach()
+      // into this catch; attach() itself is still called without delaying
+      // component definition.
+      await inspector.attach(loader, manifest);
+    })().catch(function (error) {
+      var message = error && error.message ? error.message : String(error);
+      console.warn("[mochi] inspector " + inspectorUrl + " failed: " + message);
+    });
+    state.inspectorAttachManifestUrl = manifestUrl;
+    state.inspectorAttachPromise = promise;
+    return promise;
+  }
+
   async function boot(url, options) {
     installFocusTrap();
     options = options || {};
@@ -5954,6 +6002,10 @@
     for (var i = 0; i < manifest.components.length; i++) {
       defineComponent(manifest.components[i], manifestUrl);
     }
+
+    // Started after every component is defined and deliberately not awaited:
+    // the overlay is developer tooling, never a boot dependency.
+    if (manifest.inspector_host) attachInspector(manifest, manifestUrl);
 
     return manifest;
   }
@@ -6119,6 +6171,15 @@
     // Node-only seam for sink tests; browser activity records through hooks.
     Object.defineProperty(loader, "__recordCoverage", {
       value: recordCoverage,
+      enumerable: false,
+      configurable: true
+    });
+    // Deterministic test seam for the optional inspector attach chain. It is
+    // not part of the browser or manifest contract.
+    Object.defineProperty(loader, "__inspectorReady", {
+      value: function () {
+        return state.inspectorAttachPromise || Promise.resolve(null);
+      },
       enumerable: false,
       configurable: true
     });

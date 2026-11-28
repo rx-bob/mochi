@@ -535,6 +535,11 @@ async function setup(components, options) {
   global.localStorage = dom.window.localStorage;
 
   delete global.MochiHostAdapter;
+  // The optional inspector module is a page global. A test that wants it
+  // already registered passes it here so boot sees it exactly as a browser
+  // would after a previous script tag ran.
+  if (options.inspector) global.MochiInspector = options.inspector;
+  else delete global.MochiInspector;
   const log = {
     calls: [], fetches: [], loads: [], interned: [], bindings: [],
     dispatched: [], flushes: [], hostUrls: [],
@@ -632,6 +637,10 @@ async function setup(components, options) {
 
   if (options.coverage === true) global.__MOCHI_COVERAGE__ = true;
   else delete global.__MOCHI_COVERAGE__;
+
+  // One hook for tests that must observe or intercept the page the loader
+  // boots against, such as a script element the loader appends itself.
+  if (options.beforeBoot) options.beforeBoot({ dom, log });
 
   delete require.cache[require.resolve(LOADER_PATH)];
   const loader = require(LOADER_PATH);
@@ -8110,3 +8119,238 @@ test("wheel batches preserve raw modes and latest anchor, with synchronous decla
   self.dispatchEvent(new dom.window.WheelEvent("wheel", { bubbles: true, composed: true, deltaY: 1, deltaMode: 1 }));
   await flush(); assert.equal(log.dispatchedArgs.length, 7);
 });
+
+// The optional inspector overlay is a build artifact named by
+// `inspector_host`. Production manifests omit the field, so the loader must
+// request nothing and never touch the inspector global; when the field is
+// present the loader loads one local module and never lets a failed load or a
+// throwing attach() disturb boot or component mounting.
+function inspectorManifest(host) {
+  const base = manifest([COMPONENT]);
+  base.inspector_host = host;
+  return base;
+}
+
+test("boot ignores the inspector entirely when the manifest omits inspector_host", async () => {
+  // A registered global is the only way to observe a touch at all, so the
+  // production case is proven by an attach/detach spy that must never run.
+  const calls = [];
+  const spy = { attach() { calls.push("attach"); }, detach() { calls.push("detach"); } };
+  const { loader, log } = await setup([COMPONENT], { inspector: spy });
+
+  await loader.__inspectorReady();
+
+  assert.deepEqual(log.fetches, ["http://localhost/mochi-manifest.json"]);
+  assert.equal(document.querySelectorAll("script").length, 0);
+  assert.deepEqual(calls, []);
+  assert.equal(global.MochiInspector, spy);
+  assert.equal(loader.manifest.inspector_host, undefined);
+  // The deterministic await is a Node-only seam, never part of the public
+  // loader surface a component or bundle can depend on.
+  assert.equal(Object.keys(loader).includes("__inspectorReady"), false);
+});
+
+test("boot loads the named inspector host once and attaches it to the loader and manifest", async () => {
+  const base = inspectorManifest("mochi-inspector.js");
+  const requested = [];
+  const attaches = [];
+  const inspector = {
+    attach(loader, loaded) { attaches.push([loader, loaded]); },
+  };
+  const { loader } = await setup([COMPONENT], {
+    manifest: base,
+    hostModuleFactory: async (url) => { requested.push(url); return inspector; },
+  });
+
+  await loader.__inspectorReady();
+
+  assert.deepEqual(requested, ["http://localhost/mochi-inspector.js"]);
+  assert.equal(attaches.length, 1);
+  assert.equal(attaches[0][0], loader);
+  assert.equal(attaches[0][1], base);
+  // Components are defined before the overlay starts loading, so the app boots
+  // even while the inspector module is still in flight.
+  assert.ok(global.customElements.get("my-counter"));
+});
+
+for (const [label, factory, pattern] of [
+  ["a throwing attach", async () => ({ attach() { throw new Error("inspector exploded"); } }), /inspector exploded/],
+  ["a rejecting asynchronous attach", async () => ({
+    attach() { return Promise.reject(new Error("async attach exploded")); },
+  }), /async attach exploded/],
+  ["a failed download", async () => { throw new Error("network down"); }, /network down/],
+  ["a module without attach", async () => ({}), /did not expose attach\(\)/],
+]) {
+  test(`boot and component mounting survive ${label} from the inspector host`, async (t) => {
+    const warnings = [];
+    const originalWarn = console.warn;
+    console.warn = (message) => { warnings.push(String(message)); };
+    t.after(() => { console.warn = originalWarn; });
+
+    const base = inspectorManifest("mochi-inspector.js");
+    const { loader } = await setup([COMPONENT], {
+      manifest: base,
+      hostModuleFactory: factory,
+    });
+    const errors = [];
+    loader.onError = (info) => { errors.push(info); };
+    const element = document.createElement("my-counter");
+    document.body.appendChild(element);
+    await element._mochiReady;
+    // boot() resolved with the manifest and the component mounted normally
+    // while the inspector chain was still failing.
+    assert.equal(loader.manifest, base);
+    assert.equal(element.shadowRoot.querySelector(".count").textContent, "Count: {@count}");
+
+    await loader.__inspectorReady();
+
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], pattern);
+    assert.match(warnings[0], /http:\/\/localhost\/mochi-inspector\.js/);
+    // Developer tooling must warn only: the app error channel stays untouched.
+    assert.deepEqual(errors, []);
+  });
+}
+
+test("the browser path isolates a failed inspector script download", async (t) => {
+  const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = (message) => { warnings.push(String(message)); };
+  t.after(() => { console.warn = originalWarn; });
+
+  const base = inspectorManifest("mochi-inspector.js");
+  const scripts = [];
+  const { loader } = await setup([COMPONENT], {
+    manifest: base,
+    beforeBoot() {
+      document.head.appendChild = (node) => {
+        scripts.push(node);
+        node.onerror();
+        return node;
+      };
+    },
+  });
+
+  await loader.__inspectorReady();
+
+  assert.equal(scripts.length, 1);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /failed to load http:\/\/localhost\/mochi-inspector\.js/);
+  assert.ok(global.customElements.get("my-counter"));
+});
+
+test("manifest inspector_host must be a local non-empty artifact name", async () => {
+  for (const value of [42, null, "", {}, "https://cdn.example/mochi-inspector.js",
+    "//cdn.example/mochi-inspector.js", "data:text/javascript,console.log(1)"]) {
+    const base = manifest([COMPONENT]);
+    base.inspector_host = value;
+    await assert.rejects(
+      setup([COMPONENT], { manifest: base }),
+      (error) => {
+        assert.match(error.message, /invalid inspector adapter location/);
+        assert.match(error.message, /http:\/\/localhost\/mochi-manifest\.json/);
+        return true;
+      },
+    );
+  }
+});
+
+test("manifest accepts relative inspector_host names resolved beside the manifest", async () => {
+  const base = inspectorManifest("lib/runtime/mochi-inspector.js");
+  const requested = [];
+  const attaches = [];
+  const { loader } = await setup([COMPONENT], {
+    manifest: base,
+    hostModuleFactory: async (url) => {
+      requested.push(url);
+      return { attach() { attaches.push(url); } };
+    },
+  });
+
+  await loader.__inspectorReady();
+
+  assert.deepEqual(requested, ["http://localhost/lib/runtime/mochi-inspector.js"]);
+  assert.deepEqual(attaches, requested);
+});
+
+test("a repeated boot for the same manifest attaches the inspector once", async () => {
+  const base = inspectorManifest("mochi-inspector.js");
+  const requested = [];
+  let attaches = 0;
+  const { loader, log } = await setup([COMPONENT], {
+    manifest: base,
+    hostModuleFactory: async (url) => {
+      requested.push(url);
+      return { attach() { attaches += 1; } };
+    },
+  });
+  await loader.__inspectorReady();
+  const manifestFetches = log.fetches.length;
+
+  await loader.boot("mochi-manifest.json");
+  await loader.boot("http://localhost/mochi-manifest.json");
+  await loader.__inspectorReady();
+
+  assert.equal(attaches, 1);
+  assert.deepEqual(requested, ["http://localhost/mochi-inspector.js"]);
+  assert.equal(log.fetches.length, manifestFetches);
+});
+
+test("an already registered inspector global attaches without requesting a script", async () => {
+  const base = inspectorManifest("mochi-inspector.js");
+  const attaches = [];
+  const inspector = {
+    attach(loader, loaded) { attaches.push([loader, loaded]); },
+  };
+  const { loader } = await setup([COMPONENT], { manifest: base, inspector });
+
+  await loader.__inspectorReady();
+
+  assert.equal(attaches.length, 1);
+  assert.equal(attaches[0][1], base);
+  assert.equal(document.querySelectorAll("script").length, 0);
+});
+
+test("the browser path requests the inspector script once and attaches the module it registers", async () => {
+  const base = inspectorManifest("mochi-inspector.js");
+  const scripts = [];
+  const attaches = [];
+  const { loader } = await setup([COMPONENT], {
+    manifest: base,
+    beforeBoot() {
+      document.head.appendChild = (node) => {
+        scripts.push(node);
+        global.MochiInspector = {
+          attach(loader, loaded) { attaches.push([loader, loaded]); },
+        };
+        node.onload();
+        return node;
+      };
+    },
+  });
+
+  await loader.__inspectorReady();
+
+  assert.equal(scripts.length, 1);
+  assert.equal(scripts[0].src, "http://localhost/mochi-inspector.js");
+  assert.equal(scripts[0].async, true);
+  assert.equal(attaches.length, 1);
+  assert.equal(attaches[0][1], base);
+});
+
+test("a factory module and an already registered global never both attach", async () => {
+  const base = inspectorManifest("mochi-inspector.js");
+  const attached = [];
+  const fromGlobal = { attach() { attached.push("global"); } };
+  const fromFactory = { attach() { attached.push("factory"); } };
+  const { loader } = await setup([COMPONENT], {
+    manifest: base,
+    inspector: fromGlobal,
+    hostModuleFactory: async () => fromFactory,
+  });
+
+  await loader.__inspectorReady();
+
+  assert.deepEqual(attached, ["factory"]);
+});
+
