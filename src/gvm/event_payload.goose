@@ -30,7 +30,11 @@ recursive fn event_payload_value_ok(machine: Vm&, value: MrbValue, depth: i64, r
                 return false;
             }
             let key = binding_hash_slot_key(machine, value, slot);
-            let _, key_ok = builtin_hash_key_text(machine.pool, machine.scratch, key);
+            let key_ok = if mrb_is_symbol(key) {
+                mrb_symbol_id(key) < symbol_count()
+            } else {
+                vm_is_string_value(machine, key)
+            };
             if !key_ok || !event_payload_value_ok(
                 machine, binding_hash_slot_value(machine, value, slot), depth + 1, remaining
             ) {

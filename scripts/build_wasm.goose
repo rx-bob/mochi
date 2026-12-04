@@ -17,9 +17,9 @@ let WASM_BIN: const u8[:] = "dist/mochi-gvm.wasm";
 let WASM_OPT_BIN: const u8[:] = "dist/mochi-gvm.opt.wasm";
 
 // Provided by scripts/toolchain.c: the script's sidecar.
-extern fn mochi_prepare_toolchain() -> i64;
+extern fn mochi_prepare_toolchain() -> i32;
 
-extern fn mochi_run(command: const u8[:]) -> i64;
+extern fn mochi_run(command: const u8[:]) -> i32;
 
 // Read the same profile header as emcc at build time. Compiling this metadata
 // into the toolchain sidecar could reuse a cached C object from another profile.
@@ -50,6 +50,8 @@ fn run(command: const u8[:]) {
 }
 
 fn generate_goose_c() {
+    // The persistent-storage lowering below matches this compiler runtime.
+    run("test \"$(goose --version)\" = 'goose v2026.5 (runtime e5a0f153665a)'");
     var command: u8[>..] = [];
     command.append("goose -o ");
     command.append(GOOSE_C);

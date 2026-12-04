@@ -118,10 +118,10 @@ fn test_linked_merge_sort_preserves_original(t: goosetest::Test&) {
     var index = 0;
     while index < expected.len {
         t.assert_eq(expected[index], vm::mrb_fixnum_value(
-            vm::builtin_array_get(pool, scratch, sorted, index as i64)
+            vm::builtin_array_get(pool, scratch, sorted, index)
             ));
         t.assert_eq([4, -2, 9, 0, -7, 4][index], vm::mrb_fixnum_value(
-            vm::builtin_array_get(pool, scratch, original, index as i64)
+            vm::builtin_array_get(pool, scratch, original, index)
             ));
         index += 1;
     }
@@ -175,7 +175,7 @@ fn test_linked_merge_sort_by_keys_and_invalid_key(t: goosetest::Test&) {
     var index = 0;
     while index < expected.len {
         t.assert_eq(expected[index], vm::mrb_fixnum_value(
-            vm::builtin_array_get(pool, scratch, sorted, index as i64)
+            vm::builtin_array_get(pool, scratch, sorted, index)
             ));
         index += 1;
     }
@@ -307,10 +307,10 @@ fn test_sort_comparator_block_reverses_order(t: goosetest::Test&) {
     var index = 0;
     while index < expected.len {
         t.assert_eq(expected[index], vm::mrb_fixnum_value(
-            vm::builtin_array_get(machine.pool, machine.scratch, sorted, index as i64)
+            vm::builtin_array_get(machine.pool, machine.scratch, sorted, index)
             ));
         t.assert_eq([1, -3, 2, 0][index], vm::mrb_fixnum_value(
-            vm::builtin_array_get(machine.pool, machine.scratch, input, index as i64)
+            vm::builtin_array_get(machine.pool, machine.scratch, input, index)
             ));
         index += 1;
     }
@@ -328,10 +328,10 @@ fn test_sort_comparator_block_reverses_order(t: goosetest::Test&) {
     index = 0;
     while index < expected_keys.len {
         t.assert_eq(expected_keys[index], vm::mrb_fixnum_value(
-            vm::builtin_array_get(machine.pool, machine.scratch, keyed, index as i64)
+            vm::builtin_array_get(machine.pool, machine.scratch, keyed, index)
             ));
         t.assert_eq([3, -1, 2, 0][index], vm::mrb_fixnum_value(
-            vm::builtin_array_get(machine.pool, machine.scratch, key_input, index as i64)
+            vm::builtin_array_get(machine.pool, machine.scratch, key_input, index)
             ));
         index += 1;
     }

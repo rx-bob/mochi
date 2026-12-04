@@ -122,7 +122,7 @@ fn numeric_integer_round(
         return value, true;
     }
     let scale = numeric_decimal_scale_i64(-precision)as u64;
-    var magnitude = value as!u64;
+    var magnitude = value as! u64;
     let negative = value < 0;
     if negative {
         magnitude = 0 - magnitude;
@@ -163,9 +163,9 @@ fn numeric_integer_round(
         if rounded == NUM_I64_MAGNITUDE {
             return NUM_I64_MIN, true;
         }
-        return -(rounded as!i64), true;
+        return -(rounded as! i64), true;
     }
-    return rounded as!i64, true;
+    return rounded as! i64, true;
 }
 
 fn numeric_float_round(
@@ -276,8 +276,12 @@ fn numeric_rounding_method(
             machine.error = VmError.TypeMismatch;
             return mrb_nil(), true;
         }
-        half_mode = symbol_name(mrb_symbol_id(half_value));
-        if half_mode != "up" && half_mode != "down" && half_mode != "even" {
+        let mode = symbol_name(mrb_symbol_id(half_value));
+        if mode == "down" {
+            half_mode = "down";
+        } else if mode == "even" {
+            half_mode = "even";
+        } else if mode != "up" {
             machine.error = VmError.InvalidArgument;
             return mrb_nil(), true;
         }

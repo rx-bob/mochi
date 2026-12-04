@@ -472,8 +472,7 @@ fn abi_method_req_argc(receiver: u64, method_symbol: u32) -> i64 {
     if !found || irep < 0 || irep >= record_count(g_abi_file) {
         return -1;
     }
-    let iseq = record_iseq(g_abi_file, record_at(g_abi_file, irep));
-    let required, has_enter = vm_required_args(iseq);
+    let required, has_enter = vm_record_required_args(g_abi_file, record_at(g_abi_file, irep));
     if !has_enter {
         return 0;
     }

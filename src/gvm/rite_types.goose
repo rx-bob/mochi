@@ -309,16 +309,6 @@ fn symbol_blob_length() -> i64 {
     return slab_symbol_blob_length();
 }
 
-fn symbol_blob_slice(start: i64, stop: i64) -> const u8[:] {
-    if start < 0 || stop <= start {
-        return "";
-    }
-    if stop > g_slab_symbol_view.len {
-        return "";
-    }
-    return g_slab_symbol_view[start..stop];
-}
-
 fn symbol_table_truncate(entries: i64, blob_length: i64) {
     mochi_meta_symbol_truncate(symbol_metadata(), entries);
     slab_truncate_symbol_bytes(blob_length);
@@ -344,15 +334,25 @@ fn parse_error_name(err: ParseError) -> u8[:] {
     };
 }
 
-// Returns the interned name of a symbol, or an empty view for a null symbol.
-fn symbol_name(id: u32) -> const u8[:] {
+// Returns the interned name of a symbol, or an empty buffer for a null symbol.
+fn symbol_name(id: u32) -> u8[>..] {
     if id == NULL_SYMBOL || id >= symbol_count()as u32 {
-        return "";
+        return [];
     }
     let entry = symbol_entry_at(id);
-    let start = entry.text_offset_bytes;
-    let stop = start + entry.text_length_bytes;
-    return symbol_blob_slice(start, stop);
+    return slab_symbol_bytes(entry.text_offset_bytes, entry.text_length_bytes);
+}
+
+// Intrinsic names fit in this fixed buffer, which may remain live while a
+// block calls back into the interpreter. Longer names cannot match an intrinsic.
+fn intrinsic_name(id: u32) -> u8[..64] {
+    var name: u8[..64] = [];
+    if id < symbol_count() && symbol_entry_at(id).text_length_bytes <= 64 {
+        for byte in symbol_name(id) {
+            name.push(byte);
+        }
+    }
+    return name;
 }
 
 // Returns the number of interned names.
@@ -394,33 +394,64 @@ fn intern_symbol_checked(name: u8[:]) -> u32, bool {
 }
 
 // Returns the bytes for `entry` from its owning package or the standalone parse
-// buffer. Package views live in immutable C slab allocations.
-fn pool_bytes(file: RiteFile&, entry: PoolEntry) -> const u8[:] {
+// buffer. The returned bytes remain valid across subsequent slab growth.
+fn pool_bytes(file: RiteFile&, entry: PoolEntry) -> u8[>..] {
     let start = entry.text_offset_bytes;
     let stop = start + entry.text_length_bytes;
     if entry.package_id == NO_PACKAGE_ID {
         if start < 0 || stop < start || stop > file.data.len {
-            return "";
+            return [];
         }
-        return file.data[start..stop];
+        var bytes: u8[>..] = [];
+        bytes.append(file.data[start..stop]);
+        return bytes;
     }
     return slab_package_bytes(entry.package_id, start, stop - start);
 }
 
-// Returns the instruction bytes of `record` as a view of its parsed buffer.
-fn record_iseq(file: RiteFile&, record: IrepRecord) -> const u8[:] {
+// Seven bytes cover the longest instruction, including EXT3 with a fused operand.
+struct InstructionWindow {
+    bytes: u8[256],
+    start: i64,
+    length: i64,
+}
+
+fn refill_window(file: RiteFile&, record: IrepRecord, pc: i64, window: InstructionWindow&) {
+    let stop = min(pc + 7, record.iseq_length_bytes);
+    if pc < window.start || stop > window.start + window.length {
+        window.start = pc;
+        window.length = read_instruction_window(file, record, pc, window.bytes[..]);
+    }
+}
+
+fn read_instruction_window(file: RiteFile&, record: IrepRecord, pc: i64, out: u8[:]) -> i64 {
+    let count = min(out.len, record.iseq_length_bytes - pc);
+    let offset = record.iseq_offset_bytes + pc;
+    if record.package_id != NO_PACKAGE_ID {
+        return mochi_slab_read_package(record.package_id, offset, out[..count]);
+    }
+    for i in count {
+        out[i] = file.data[offset + i];
+    }
+    return count;
+}
+
+// Returns an owned copy of the complete instruction sequence.
+fn record_iseq(file: RiteFile&, record: IrepRecord) -> u8[>..] {
     let start = record.iseq_offset_bytes;
     let stop = start + record.iseq_length_bytes;
     if record.package_id == NO_PACKAGE_ID {
-        return file.data[start..stop];
+        var bytes: u8[>..] = [];
+        bytes.append(file.data[start..stop]);
+        return bytes;
     }
     return slab_package_bytes(record.package_id, start, stop - start);
 }
 
-// Returns the text of a string pool entry as a view of its parsed buffer.
-fn pool_text(file: RiteFile&, entry: PoolEntry) -> const u8[:] {
+// Returns the text of a string pool entry from its owning package or standalone parse buffer.
+fn pool_text(file: RiteFile&, entry: PoolEntry) -> u8[>..] {
     if entry.tag != 0 {
-        return "";
+        return [];
     }
     return pool_bytes(file, entry);
 }

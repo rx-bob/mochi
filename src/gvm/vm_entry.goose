@@ -2,6 +2,7 @@
 namespace vm;
 
 import.computed;
+import.host_native;
 import.signals;
 import.state_pool;
 import.state_reclaim;
@@ -273,10 +274,7 @@ fn vm_call_args_prepared(
             vm_set_error_context(machine, class_id, method_sym, -1);
             return mrb_nil();
         }
-        for index in 0..args.len {
-            goose_abi_native_set_arg(index, args[index]);
-        }
-        let native_result = goose_abi_native_call(native_id, receiver, args.len);
+        let native_result = vm_invoke_native(machine, native_id, receiver, args);
         if native_result == NATIVE_FAIL {
             machine.error = VmError.NativeError;
             vm_end_entry(machine);

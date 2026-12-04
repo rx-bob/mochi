@@ -114,8 +114,6 @@ static int64_t g_slab_symbol_block_capacity = 0;
 static int64_t g_slab_bytes_used = 0;
 static int64_t g_slab_bytes_limit = MOCHI_SLAB_DEFAULT_LIMIT;
 
-extern uint8_t goose_slab_attach_packages(goose_u8_slice bytes);
-extern uint8_t goose_slab_attach_symbols(goose_u8_slice bytes);
 
 static void *mochi_slab_grow_entries(void *entries, int64_t *capacity, int64_t need,
                                      size_t entry_size) {
@@ -156,20 +154,29 @@ static int mochi_slab_reserve_region(mochi_slab_region *region, int64_t extra) {
   return 1;
 }
 
-static int mochi_slab_publish_packages(void) {
-  goose_u8_slice view;
-  if (!g_slab_package_region.data) return 1;
-  view.data = g_slab_package_region.data;
-  view.len = g_slab_package_region.capacity;
-  return goose_slab_attach_packages(view) != 0;
+static uint64_t mochi_slab_address(const mochi_slab_region *region,
+                                   int64_t start, int64_t length) {
+  if (start < 0 || length <= 0 || length > region->used ||
+      start > region->used - length) return 0;
+  return (uintptr_t)(region->data + start);
 }
 
-static int mochi_slab_publish_symbols(void) {
-  goose_u8_slice view;
-  if (!g_slab_symbol_region.data) return 1;
-  view.data = g_slab_symbol_region.data;
-  view.len = g_slab_symbol_region.capacity;
-  return goose_slab_attach_symbols(view) != 0;
+uint64_t mochi_slab_package_address(int64_t id, int64_t offset, int64_t length) {
+  if (id < 0 || id >= g_slab_package_count || offset < 0 || length <= 0 ||
+      offset > g_slab_packages[id].len - length) return 0;
+  return mochi_slab_address(&g_slab_package_region,
+                            g_slab_packages[id].offset + offset, length);
+}
+
+int64_t mochi_slab_read_package(int64_t id, int64_t offset, goose_u8_slice out) {
+  uintptr_t address = mochi_slab_package_address(id, offset, out.len);
+  if (!address) return 0;
+  memcpy((void *)out.data, (const void *)address, (size_t)out.len);
+  return out.len;
+}
+
+uint64_t mochi_slab_symbol_address(int64_t offset, int64_t length) {
+  return mochi_slab_address(&g_slab_symbol_region, offset, length);
 }
 
 static int64_t mochi_slab_symbol_blob_bytes(void) {
@@ -211,11 +218,6 @@ int64_t mochi_slab_package_bytes_used(void) { return g_slab_package_bytes; }
 
 int64_t mochi_slab_package_count(void) { return g_slab_package_count; }
 
-int64_t mochi_slab_package_offset(int64_t id) {
-  if (id < 0 || id >= g_slab_package_count) return -1;
-  return g_slab_packages[id].offset;
-}
-
 int64_t mochi_slab_push_package(goose_u8_slice bytes) {
   int64_t id;
   int64_t offset;
@@ -230,7 +232,6 @@ int64_t mochi_slab_push_package(goose_u8_slice bytes) {
   if (!grown) return -1;
   g_slab_packages = (mochi_slab_package *)grown;
   if (!mochi_slab_reserve_region(&g_slab_package_region, bytes.len)) return -1;
-  if (!mochi_slab_publish_packages()) return -1;
   offset = g_slab_package_region.used;
   if (bytes.len > 0) {
     memcpy(g_slab_package_region.data + offset, bytes.data, (size_t)bytes.len);
@@ -284,7 +285,6 @@ int64_t mochi_slab_intern_bytes(goose_u8_slice name) {
                                    MOCHI_SLAB_SYMBOL_BLOCK_BYTES)) {
       return -1;
     }
-    if (!mochi_slab_publish_symbols()) return -1;
     block = &g_slab_symbol_blocks[g_slab_symbol_block_count];
     block->offset = g_slab_symbol_region.used;
     block->used = 0;
@@ -991,6 +991,7 @@ void mochi_meta_const_truncate(int64_t h, int64_t count) {
 
 /* Symbols emitted by `abi.goose`; `mrb_abi_shim.c` declares most of them for
  * its own use, while the patch trio is only needed here. */
+extern uint8_t goose_vm_register_host_methods(uint32_t class_id);
 extern int64_t goose_vm_load_irep(goose_u8_slice bytes);
 extern const uint8_t *goose_vm_last_error(int64_t *out_len);
 extern uint8_t goose_vm_has_error(void);
@@ -1012,25 +1013,8 @@ extern int64_t goose_vm_state_free_bytes(void);
 extern int64_t goose_vm_flush_patches(uint64_t instance);
 extern const uint8_t *goose_vm_patch_bytes(int64_t *out_len);
 extern uint8_t goose_vm_is_class(uint64_t value);
-extern uint8_t goose_vm_is_hash(uint64_t value);
-extern uint64_t goose_vm_hash_get_symbol(uint64_t hash, uint32_t key_symbol);
-extern const uint8_t *goose_vm_value_json(uint64_t value, int64_t *out_len);
-extern uint8_t goose_vm_event_payload_valid(uint64_t value);
-extern uint64_t goose_vm_make_scratch_string(goose_u8_slice bytes);
-extern uint64_t goose_vm_current_self(void);
-extern int64_t goose_vm_download_part_count(uint64_t value);
-extern uint64_t goose_vm_download_part(uint64_t value, int64_t index);
-extern const uint8_t *goose_vm_fetch_request_json(
-    int64_t fetch_id, uint64_t instance, uint64_t url, uint64_t callback,
-    uint64_t options, int64_t *out_len);
-extern const uint8_t *goose_vm_fetch_cancel_json(
-    int64_t fetch_id, uint64_t instance, int64_t *out_len);
 extern int64_t goose_vm_deliver_fetch(uint64_t instance, uint32_t callback_symbol,
                                       goose_u8_slice envelope);
-extern const uint8_t *goose_vm_capability_request_json(
-    int64_t request_id, uint64_t instance, uint64_t capability, uint64_t operation,
-    uint64_t args, uint64_t callback, int64_t *out_len);
-extern uint64_t goose_vm_host_result(goose_u8_slice envelope);
 extern int64_t goose_vm_deliver_host_result(uint64_t instance, uint32_t callback_symbol,
                                             goose_u8_slice envelope);
 extern void goose_vm_seed_storage(goose_u8_slice key, goose_u8_slice value);
@@ -1039,9 +1023,6 @@ extern void goose_vm_set_route_state(goose_u8_slice path);
 extern void goose_vm_set_route_info(goose_u8_slice info);
 extern const uint8_t *goose_vm_host_outbox(int64_t *out_len);
 extern void goose_vm_clear_host_outbox(void);
-extern void goose_vm_set_host_error(goose_u8_slice text);
-extern void goose_vm_clear_host_error(void);
-extern void mochi_abi_set_error(mrb_state *mrb, const char *text);
 extern int64_t goose_vm_set_ivar_string(uint64_t instance, goose_u8_slice name,
                                         goose_u8_slice value);
 extern uint64_t goose_vm_obj_new_with_props(uint32_t class_id,
@@ -1058,7 +1039,6 @@ static int32_t g_patch_len = 0;
 static uint8_t g_fetch_outbox[MOCHI_FETCH_CAPACITY];
 static int32_t g_fetch_outbox_len = 0;
 static uint8_t g_fetch_inbox[MOCHI_FETCH_CAPACITY];
-static int32_t g_fetch_next_id = 1;
 static uint8_t g_emit_outbox[MOCHI_EMIT_CAPACITY];
 static int32_t g_emit_outbox_len = 0;
 static uint8_t g_eval_buffer[MOCHI_EVENT_ARGS_CAPACITY];
@@ -1069,10 +1049,7 @@ static uint8_t g_host_output[MOCHI_HOST_CAPACITY];
 static char g_host_args[MOCHI_HOST_CAPACITY];
 static char g_host_error[MOCHI_ERROR_CAPACITY];
 static uint8_t g_host_inbox[MOCHI_FETCH_CAPACITY];
-static int32_t g_host_next_id = 1;
 
-static int append_text_piece(
-    char *buffer, size_t capacity, size_t *at, const void *data, size_t length);
 static int sync_host_outbox(void);
 
 static goose_u8_slice slice_of(const void *data, size_t length) {
@@ -1271,88 +1248,6 @@ static int mochi_host_dispatch_js(const char *capability, const char *operation,
 }
 #endif
 
-static mrb_value mochi_host_failure(mrb_state *mrb, const char *text) {
-  if (!text || text[0] == '\0') text = "host capability failed";
-  if (text != g_host_error) {
-    copy_cstr_bounded(g_host_error, sizeof(g_host_error), text);
-  }
-  goose_vm_set_host_error(slice_of(g_host_error, strlen(g_host_error)));
-  mochi_abi_set_error(mrb, g_host_error);
-  return mrb_nil_value();
-}
-
-static mrb_value mochi_capacity_failure(mrb_state *mrb, const char *resource,
-                                        int64_t requested, int64_t used, int64_t capacity) {
-  set_capacity_error(resource, requested, used, capacity);
-  return mochi_host_failure(mrb, g_error_text);
-}
-
-/* Serializes one synchronous capability call as a JSON argument array. A
- * literal first argument carries protocol selectors such as the formatting
- * kind; every other argument keeps its typed Ruby/VM representation. */
-static mrb_value mochi_capability_sync(
-    mrb_state *mrb, const char *capability, const char *operation,
-    const char *literal_first, mrb_value *values, int value_count) {
-  size_t at = 0;
-  int status;
-  int index;
-  const uint8_t *json;
-  int64_t json_len = 0;
-  uint64_t result;
-
-  goose_vm_clear_host_error();
-  g_host_error[0] = '\0';
-  if (!append_text_piece(g_host_args, sizeof(g_host_args), &at, "[", 1)) {
-    return mochi_host_failure(mrb, g_error_text);
-  }
-  if (literal_first) {
-    if (!append_text_piece(g_host_args, sizeof(g_host_args), &at, "\"", 1) ||
-        !append_text_piece(g_host_args, sizeof(g_host_args), &at, literal_first,
-                           strlen(literal_first)) ||
-        !append_text_piece(g_host_args, sizeof(g_host_args), &at, "\"", 1)) {
-      return mochi_host_failure(mrb, g_error_text);
-    }
-  }
-  for (index = 0; index < value_count; index++) {
-    if (index > 0 || literal_first) {
-      if (!append_text_piece(g_host_args, sizeof(g_host_args), &at, ",", 1)) {
-        return mochi_host_failure(mrb, g_error_text);
-      }
-    }
-    json = goose_vm_value_json(values[index], &json_len);
-    if (!json || json_len <= 0) {
-      return mochi_host_failure(mrb, "host capability argument is not serializable");
-    }
-    if (!append_text_piece(g_host_args, sizeof(g_host_args), &at, json,
-                           (size_t)json_len)) {
-      return mochi_host_failure(mrb, g_error_text);
-    }
-  }
-  if (!append_text_piece(g_host_args, sizeof(g_host_args), &at, "]", 1)) {
-    return mochi_host_failure(mrb, g_error_text);
-  }
-  g_host_args[at] = '\0';
-
-  status = mochi_host_dispatch_js(capability, operation, g_host_args,
-                                  (char *)g_host_output,
-                                  (int)sizeof(g_host_output), g_host_error,
-                                  (int)sizeof(g_host_error));
-  if (status != 0) return mochi_host_failure(mrb, g_host_error);
-
-  result = goose_vm_host_result(
-      slice_of(g_host_output, strlen((const char *)g_host_output)));
-  if (goose_vm_has_error()) {
-    capture_vm_error();
-    if (g_error_len == 0) {
-      return mochi_host_failure(mrb, "host capability result failed");
-    }
-    goose_vm_set_host_error(slice_of(g_error_text, (size_t)g_error_len));
-    mochi_abi_set_error(mrb, g_error_text);
-    return mrb_nil_value();
-  }
-  return result;
-}
-
 #ifdef __EMSCRIPTEN__
 EM_JS(int, mochi_download_js,
       (const char *owner, const char *filename, int filename_len,
@@ -1390,441 +1285,92 @@ extern int mochi_desktop_download(const char *filename, size_t filename_len,
                                   size_t count, char *err, size_t err_cap);
 #endif
 
-static mrb_value mochi_download_native(mrb_state *mrb, mrb_value self) {
-  mrb_value filename, mime, content;
-#ifdef __EMSCRIPTEN__
-  uint32_t parts[1024 * 2];
-  char owner[32];
-#elif defined(MOCHI_NATIVE_STANDALONE)
-  const uint8_t *parts[1024];
-  size_t lengths[1024];
-#endif
-  int64_t count;
-  (void)self;
-  if (mrb_get_args(mrb, "ooo", &filename, &mime, &content) != 3 ||
-      !mrb_string_p(filename) || !mrb_string_p(mime)) {
-    return mochi_host_failure(mrb, "download: filename and content type must be Strings");
-  }
-  if (RSTRING_LEN(filename) < 1 || RSTRING_LEN(filename) > 255 ||
-      RSTRING_LEN(mime) < 1 || RSTRING_LEN(mime) > 127) {
-    return mochi_host_failure(mrb, "download: filename or content type exceeds metadata limits");
-  }
-  count = goose_vm_download_part_count(content);
-  if (count < 0 || count > 1024) {
-    return mochi_host_failure(mrb, "download: content must be a String or at most 1024 String parts");
-  }
-  for (int64_t index = 0; index < count; index++) {
-    mrb_value part = goose_vm_download_part(content, index);
-    if (!mrb_string_p(part)) return mochi_host_failure(mrb, "download: every part must be a String");
-#ifdef __EMSCRIPTEN__
-    parts[index * 2] = (uint32_t)(uintptr_t)RSTRING_PTR(part);
-    parts[index * 2 + 1] = (uint32_t)RSTRING_LEN(part);
-#elif defined(MOCHI_NATIVE_STANDALONE)
-    parts[index] = (const uint8_t *)RSTRING_PTR(part);
-    lengths[index] = (size_t)RSTRING_LEN(part);
-#endif
-  }
-#ifdef __EMSCRIPTEN__
-  format_u64_decimal(owner, sizeof(owner), (uint64_t)goose_vm_current_self());
-  if (mochi_download_js(owner, RSTRING_PTR(filename), (int)RSTRING_LEN(filename),
-      RSTRING_PTR(mime), (int)RSTRING_LEN(mime), parts, (int)count,
-      g_host_error, (int)sizeof(g_host_error)) != 0) {
-    return mochi_host_failure(mrb, g_host_error);
-  }
-#elif defined(MOCHI_NATIVE_STANDALONE)
-  if (mochi_desktop_download(RSTRING_PTR(filename), (size_t)RSTRING_LEN(filename),
-      parts, lengths, (size_t)count, g_host_error, sizeof(g_host_error)) != 0) {
-    return mochi_host_failure(mrb, g_host_error);
-  }
-#else
-  return mochi_host_failure(mrb, "download requires an application host");
-#endif
+uint64_t mochi_host_error_address(void) { return (uintptr_t)g_host_error; }
+uint64_t mochi_host_reply_address(void) { return (uintptr_t)g_host_output; }
 
-  return mrb_true_value();
+static uint8_t bridge_capacity_error(const char *resource, int64_t requested,
+                                     int64_t used, int64_t limit) {
+  set_capacity_error(resource, requested, used, limit);
+  copy_cstr_bounded(g_host_error, sizeof(g_host_error), g_error_text);
+  return 0;
 }
 
-static mrb_value mochi_format_native(mrb_state *mrb, mrb_value self,
-                                     const char *kind) {
-  mrb_value value = mrb_nil_value();
-  mrb_value options = mrb_nil_value();
-  mrb_value args[2];
-  mrb_int argc;
-  (void)self;
-
-  argc = mrb_get_args(mrb, "oo", &value, &options);
-  if (argc < 1) return mochi_host_failure(mrb, "format value is required");
-  args[0] = value;
-  args[1] = options;
-  return mochi_capability_sync(mrb, "formatting", "format", kind, args,
-                               argc >= 2 ? 2 : 1);
-}
-
-static mrb_value mochi_format_number_native(mrb_state *mrb, mrb_value self) {
-  return mochi_format_native(mrb, self, "number");
-}
-
-static mrb_value mochi_format_date_native(mrb_state *mrb, mrb_value self) {
-  return mochi_format_native(mrb, self, "date");
-}
-
-static mrb_value mochi_format_timestamp_native(mrb_state *mrb, mrb_value self) {
-  return mochi_format_native(mrb, self, "timestamp");
-}
-
-static mrb_value mochi_time_now_native(mrb_state *mrb, mrb_value self) {
-  (void)self;
-  if (mrb_get_args(mrb, "") != 0) {
-    return mochi_host_failure(mrb, "Time.now takes no arguments");
-  }
-  return mochi_capability_sync(mrb, "time", "now", NULL, NULL, 0);
-}
-
-/* Ruby-callable: Mochi.fetch(url, callback, options = {}).
- * Legacy form: Mochi.fetch(component_id, url, callback).
- * Appends one JSON request line to the outbox. New-form requests resolve the
- * component instance from the active VM frame, so user code never passes its
- * own component handle. */
-static mrb_value mochi_fetch_native(mrb_state *mrb, mrb_value self) {
-  mrb_value first = mrb_nil_value();
-  mrb_value second = mrb_nil_value();
-  mrb_value third = mrb_nil_value();
-  mrb_value instance_value;
-  mrb_value url_value;
-  mrb_value callback_value;
-  mrb_value options_value;
-  mrb_int argc;
-  uint64_t instance_handle;
-  const uint8_t *line;
-  int64_t line_len = 0;
-  int instance_len;
-  char instance_text[32];
-  int fetch_id;
-  (void)self;
-
-  argc = mrb_get_args(mrb, "ooo", &first, &second, &third);
-  if (argc < 2) return mrb_fixnum_value(-1);
-
-  if (argc >= 3 && mrb_string_p(third)) {
-    if (!mrb_string_p(first) || !mrb_string_p(second)) return mrb_fixnum_value(-1);
-    instance_value = first;
-    url_value = second;
-    callback_value = third;
-    options_value = mrb_nil_value();
-  } else {
-    if (!mrb_string_p(first)) return mrb_fixnum_value(-1);
-    instance_handle = goose_vm_current_self();
-    if (instance_handle == 0) return mrb_fixnum_value(-1);
-    instance_len = format_u64_decimal(instance_text, sizeof(instance_text),
-                                      (uint64_t)instance_handle);
-    if (instance_len <= 0 || instance_len >= (int)sizeof(instance_text)) {
-      return mrb_fixnum_value(-1);
-    }
-    instance_value = goose_vm_make_scratch_string(
-        slice_of(instance_text, (size_t)instance_len));
-    if (instance_value == 0) return mrb_fixnum_value(-1);
-    url_value = first;
-    callback_value = second;
-    options_value = argc >= 3 ? third : mrb_nil_value();
-  }
-
-  fetch_id = g_fetch_next_id;
-  line = goose_vm_fetch_request_json(fetch_id, instance_value, url_value,
-                                     callback_value, options_value, &line_len);
-  if (!line || line_len <= 0) return mrb_fixnum_value(-1);
-  if (line_len > MOCHI_FETCH_CAPACITY - 1 - g_fetch_outbox_len) {
-    return mochi_capacity_failure(mrb, "ABI fetch bytes", line_len,
-                                  g_fetch_outbox_len, MOCHI_FETCH_CAPACITY - 1);
-  }
-  memcpy(g_fetch_outbox + g_fetch_outbox_len, line, (size_t)line_len);
-  g_fetch_outbox_len += (int32_t)line_len;
-  g_fetch_outbox[g_fetch_outbox_len] = '\0';
-  g_fetch_next_id += 1;
-  return mrb_fixnum_value(fetch_id);
-}
-
-/* Ruby-callable: Mochi.cancel_fetch(request_id). Cancellation is scoped to
- * the active component, so one component cannot cancel another's request. */
-static mrb_value mochi_cancel_fetch_native(mrb_state *mrb, mrb_value self) {
-  mrb_value id_value = mrb_nil_value();
-  mrb_int argc;
-  uint64_t instance_handle;
-  mrb_value instance_value;
-  char instance_text[32];
-  int instance_len;
-  const uint8_t *line;
-  int64_t line_len = 0;
-  int64_t fetch_id;
-  (void)self;
-
-  argc = mrb_get_args(mrb, "o", &id_value);
-  if (argc != 1 || !mrb_fixnum_p(id_value)) return mrb_false_value();
-  fetch_id = mrb_fixnum(id_value);
-  if (fetch_id <= 0) return mrb_false_value();
-  instance_handle = goose_vm_current_self();
-  if (instance_handle == 0) return mrb_false_value();
-  instance_len = format_u64_decimal(instance_text, sizeof(instance_text),
-                                    (uint64_t)instance_handle);
-  if (instance_len <= 0 || instance_len >= (int)sizeof(instance_text)) {
-    return mrb_false_value();
-  }
-  instance_value = goose_vm_make_scratch_string(
-      slice_of(instance_text, (size_t)instance_len));
-  if (instance_value == 0) return mrb_false_value();
-  line = goose_vm_fetch_cancel_json(fetch_id, instance_value, &line_len);
-  if (!line || line_len <= 0) {
-    return mrb_false_value();
-  }
-  if (line_len > MOCHI_FETCH_CAPACITY - 1 - g_fetch_outbox_len) {
-    return mochi_capacity_failure(mrb, "ABI fetch bytes", line_len,
-                                  g_fetch_outbox_len, MOCHI_FETCH_CAPACITY - 1);
-  }
-  memcpy(g_fetch_outbox + g_fetch_outbox_len, line, (size_t)line_len);
-  g_fetch_outbox_len += (int32_t)line_len;
-  g_fetch_outbox[g_fetch_outbox_len] = '\0';
-  return mrb_true_value();
-}
-
-/* Ruby-callable: Mochi.emit("notice", id: "tr_1").
- * Appends one explicitly published event per call, with its publisher handle:
- *   {"__host":"event_publish","event":"...","instance":"...","payload":...}\n
- * The loader delivers only to live, explicitly registered subscribers. */
-static int append_text_piece(
-    char *buffer, size_t capacity, size_t *at, const void *data, size_t length
-) {
-  if (*at > capacity || length > capacity - *at) {
-    mochi_capacity_failure(g_mrb, buffer == g_host_args ? "ABI host argument bytes" : "ABI emit bytes",
-                            length, *at, capacity);
-    return 0;
-  }
-  if (length > 0 && data) memcpy(buffer + *at, data, length);
-  *at += length;
+uint8_t mochi_queue_fetch(goose_u8_slice line) {
+  if (line.len > MOCHI_FETCH_CAPACITY - 1 - g_fetch_outbox_len)
+    return bridge_capacity_error("ABI fetch bytes", line.len, g_fetch_outbox_len, MOCHI_FETCH_CAPACITY - 1);
+  memcpy(g_fetch_outbox + g_fetch_outbox_len, line.data, (size_t)line.len);
+  g_fetch_outbox_len += (int32_t)line.len;
+  g_fetch_outbox[g_fetch_outbox_len] = 0;
   return 1;
 }
 
-static int sync_host_outbox(void);
-
-static mrb_value mochi_emit_native(mrb_state *mrb, mrb_value self) {
-  static const char PREFIX[] = "{\"__host\":\"event_publish\",\"event\":";
-  static const char INSTANCE_KEY[] = ",\"instance\":\"";
-  static const char INSTANCE_END[] = "\"";
-  static const char PAYLOAD_KEY[] = ",\"payload\":";
-  static const char SUFFIX[] = "}\n";
-  static const char JSON_NULL[] = "null";
-  mrb_value event_value = mrb_nil_value();
-  mrb_value payload = mrb_nil_value();
-  mrb_int argc;
-  uint64_t instance_handle;
-  char instance_text[32];
-  int instance_len;
-  const uint8_t *event_json;
-  const uint8_t *payload_json;
-  int64_t event_len = 0;
-  int64_t payload_len = 0;
-  char line[MOCHI_EMIT_CAPACITY];
-  size_t at = 0;
-  (void)self;
-
-  argc = mrb_get_args(mrb, "oo", &event_value, &payload);
-  if (argc < 1 || !mrb_string_p(event_value) || mrb_string_len(event_value) <= 0 ||
-      mrb_string_len(event_value) > 128) {
-    return mochi_host_failure(mrb, "Mochi.emit requires an event name of 1 to 128 bytes");
-  }
-  if (argc >= 2 && (!goose_vm_is_hash(payload) || !goose_vm_event_payload_valid(payload))) {
-    return mochi_host_failure(mrb,
-      "Mochi.emit payload must be a bounded Hash of transportable values; unsupported value, key, number or nesting");
-  }
-  instance_handle = goose_vm_current_self();
-  if (instance_handle == 0) return mrb_fixnum_value(-1);
-  instance_len = format_u64_decimal(instance_text, sizeof(instance_text),
-                                    (uint64_t)instance_handle);
-  if (instance_len <= 0 || instance_len >= (int)sizeof(instance_text)) {
-    return mrb_fixnum_value(-1);
-  }
-  /* Keep subscribe/unsubscribe and publication in Ruby statement order. */
-  if (!sync_host_outbox()) return mochi_host_failure(mrb, g_error_text);
-
-  event_json = goose_vm_value_json(event_value, &event_len);
-  if (!event_json || event_len <= 0) return mrb_fixnum_value(-1);
-  if (!append_text_piece(line, sizeof(line), &at, PREFIX, sizeof(PREFIX) - 1)) {
-    return mrb_fixnum_value(-1);
-  }
-  if (!append_text_piece(line, sizeof(line), &at, event_json, (size_t)event_len)) {
-    return mrb_fixnum_value(-1);
-  }
-  if (!append_text_piece(line, sizeof(line), &at, INSTANCE_KEY,
-                         sizeof(INSTANCE_KEY) - 1) ||
-      !append_text_piece(line, sizeof(line), &at, instance_text,
-                         (size_t)instance_len) ||
-      !append_text_piece(line, sizeof(line), &at, INSTANCE_END,
-                         sizeof(INSTANCE_END) - 1) ||
-      !append_text_piece(line, sizeof(line), &at, PAYLOAD_KEY,
-                         sizeof(PAYLOAD_KEY) - 1)) {
-    return mrb_fixnum_value(-1);
-  }
-
-  if (argc >= 2) {
-    payload_json = goose_vm_value_json(payload, &payload_len);
-    if (!payload_json || payload_len <= 0) return mrb_fixnum_value(-1);
-    if (!append_text_piece(line, sizeof(line), &at, payload_json, (size_t)payload_len)) {
-      return mrb_fixnum_value(-1);
-    }
-  } else if (!append_text_piece(line, sizeof(line), &at, JSON_NULL,
-                                sizeof(JSON_NULL) - 1)) {
-    return mrb_fixnum_value(-1);
-  }
-
-  if (!append_text_piece(line, sizeof(line), &at, SUFFIX, sizeof(SUFFIX) - 1)) {
-    return mrb_fixnum_value(-1);
-  }
-  if (g_emit_outbox_len + (int32_t)at >= MOCHI_EMIT_CAPACITY) {
-    return mochi_capacity_failure(mrb, "ABI emit bytes", at,
-                                  g_emit_outbox_len, MOCHI_EMIT_CAPACITY - 1);
-  }
-
-  memcpy(g_emit_outbox + g_emit_outbox_len, line, at);
-  g_emit_outbox_len += (int32_t)at;
-  g_emit_outbox[g_emit_outbox_len] = '\0';
-  return mrb_fixnum_value(0);
+uint8_t mochi_queue_commands(goose_u8_slice pending, goose_u8_slice line) {
+  int64_t length = pending.len + line.len;
+  if (length > MOCHI_EMIT_CAPACITY - 1 - g_emit_outbox_len)
+    return bridge_capacity_error("ABI emit bytes", length, g_emit_outbox_len, MOCHI_EMIT_CAPACITY - 1);
+  if (pending.len) memcpy(g_emit_outbox + g_emit_outbox_len, pending.data, (size_t)pending.len);
+  g_emit_outbox_len += (int32_t)pending.len;
+  memcpy(g_emit_outbox + g_emit_outbox_len, line.data, (size_t)line.len);
+  g_emit_outbox_len += (int32_t)line.len;
+  g_emit_outbox[g_emit_outbox_len] = 0;
+  return 1;
 }
 
-/* Ruby-callable: Mochi.emit_child("select", id: 7, label: "Seven").
- * Generated component `emit` methods call this bridge. The line carries the
- * emitting component instance so the loader can route the event to that exact
- * child element instead of broadcasting by action or tag name:
- *   {"__child_event":"select","instance":"<handle>","payload":{...}}\n
- * Payload shape/type validation belongs to the loader, which has the compiled
- * component event schema and can report a source-located contract error. */
-static mrb_value mochi_emit_child_native(mrb_state *mrb, mrb_value self) {
-  static const char PREFIX[] = "{\"__child_event\":";
-  static const char INSTANCE_KEY[] = ",\"instance\":\"";
-  static const char PAYLOAD_KEY[] = "\",\"payload\":";
-  static const char EMPTY_PAYLOAD[] = "{}";
-  static const char SUFFIX[] = "}\n";
-  mrb_value event_value = mrb_nil_value();
-  mrb_value payload = mrb_nil_value();
-  mrb_int argc;
-  uint64_t instance_handle;
-  char instance_text[32];
-  int instance_len;
-  const uint8_t *event_json;
-  const uint8_t *payload_json;
-  int64_t event_len = 0;
-  int64_t payload_len = 0;
-  char line[MOCHI_EMIT_CAPACITY];
-  size_t at = 0;
-  (void)self;
-
-  argc = mrb_get_args(mrb, "oo", &event_value, &payload);
-  if (argc < 1 || !mrb_string_p(event_value) || mrb_string_len(event_value) <= 0) {
-    return mrb_fixnum_value(-1);
-  }
-  if (argc >= 2 && !goose_vm_is_hash(payload)) {
-    return mrb_fixnum_value(-1);
-  }
-
-  instance_handle = goose_vm_current_self();
-  if (instance_handle == 0) return mrb_fixnum_value(-1);
-  instance_len = format_u64_decimal(instance_text, sizeof(instance_text),
-                                    (uint64_t)instance_handle);
-  if (instance_len <= 0 || instance_len >= (int)sizeof(instance_text)) {
-    return mrb_fixnum_value(-1);
-  }
-
-  event_json = goose_vm_value_json(event_value, &event_len);
-  if (!event_json || event_len <= 0) return mrb_fixnum_value(-1);
-
-  // `goose_vm_value_json` returns a shared buffer, so copy the event name into
-  // the line before serializing the payload. Otherwise the payload overwrites
-  // the event JSON and the wire line is malformed.
-  if (!append_text_piece(line, sizeof(line), &at, PREFIX, sizeof(PREFIX) - 1) ||
-      !append_text_piece(line, sizeof(line), &at, event_json, (size_t)event_len)) {
-    return mrb_fixnum_value(-1);
-  }
-
-  if (argc >= 2) {
-    payload_json = goose_vm_value_json(payload, &payload_len);
-    if (!payload_json || payload_len <= 0) return mrb_fixnum_value(-1);
-  } else {
-    payload_json = (const uint8_t *)EMPTY_PAYLOAD;
-    payload_len = (int64_t)(sizeof(EMPTY_PAYLOAD) - 1);
-  }
-
-  if (!append_text_piece(line, sizeof(line), &at, INSTANCE_KEY, sizeof(INSTANCE_KEY) - 1) ||
-      !append_text_piece(line, sizeof(line), &at, instance_text, (size_t)instance_len) ||
-      !append_text_piece(line, sizeof(line), &at, PAYLOAD_KEY, sizeof(PAYLOAD_KEY) - 1) ||
-      !append_text_piece(line, sizeof(line), &at, payload_json, (size_t)payload_len) ||
-      !append_text_piece(line, sizeof(line), &at, SUFFIX, sizeof(SUFFIX) - 1)) {
-    return mrb_fixnum_value(-1);
-  }
-  if (g_emit_outbox_len + (int32_t)at >= MOCHI_EMIT_CAPACITY) {
-    return mochi_capacity_failure(mrb, "ABI emit bytes", at,
-                                  g_emit_outbox_len, MOCHI_EMIT_CAPACITY - 1);
-  }
-
-  memcpy(g_emit_outbox + g_emit_outbox_len, line, at);
-  g_emit_outbox_len += (int32_t)at;
-  g_emit_outbox[g_emit_outbox_len] = '\0';
-  return mrb_fixnum_value(0);
+uint8_t mochi_host_sync(uint8_t clock_call, goose_u8_slice json) {
+  if (json.len >= (int64_t)sizeof(g_host_args))
+    return bridge_capacity_error("ABI host argument bytes", json.len, 0, sizeof(g_host_args) - 1);
+  memcpy(g_host_args, json.data, (size_t)json.len);
+  g_host_args[json.len] = 0;
+  return mochi_host_dispatch_js(clock_call ? "time" : "formatting", clock_call ? "now" : "format",
+                                g_host_args, (char *)g_host_output, sizeof(g_host_output),
+                                g_host_error, sizeof(g_host_error)) == 0;
 }
 
-/* Ruby-callable: Mochi.host_async(capability, operation, args, callback).
- * Queues one capability request for the loader. The callback receives the
- * typed result Hash only while the requesting instance is still mounted. */
-static mrb_value mochi_host_async_native(mrb_state *mrb, mrb_value self) {
-  mrb_value capability = mrb_nil_value();
-  mrb_value operation = mrb_nil_value();
-  mrb_value args = mrb_nil_value();
-  mrb_value callback = mrb_nil_value();
-  mrb_value instance_value;
-  mrb_int argc;
-  uint64_t instance_handle;
-  const uint8_t *line;
-  int64_t line_len = 0;
-  char instance_text[32];
-  int instance_len;
-  int request_id;
-  (void)self;
+typedef struct { int32_t start, length, scratch; } mochi_download_span;
+typedef struct __attribute__((packed)) {
+  const mochi_download_span *data;
+  int64_t len;
+} mochi_download_spans;
 
-  argc = mrb_get_args(mrb, "oooo", &capability, &operation, &args, &callback);
-  if (argc < 4) {
-    return mochi_host_failure(
-        mrb, "host_async requires a capability, operation, arguments, and callback");
-  }
-  instance_handle = goose_vm_current_self();
-  if (instance_handle == 0) {
-    return mochi_host_failure(mrb, "host_async must run inside a component");
-  }
-  instance_len = format_u64_decimal(instance_text, sizeof(instance_text),
-                                    (uint64_t)instance_handle);
-  if (instance_len <= 0 || instance_len >= (int)sizeof(instance_text)) {
-    return mochi_host_failure(mrb, "invalid component instance");
-  }
-  /* Preserve Ruby call order when synchronous Goose host commands (such as
-   * opening a file reader) are pending beside this async request. */
-  if (!sync_host_outbox()) return mochi_host_failure(mrb, g_error_text);
-  instance_value = goose_vm_make_scratch_string(
-      slice_of(instance_text, (size_t)instance_len));
-  if (instance_value == 0) {
-    return mochi_host_failure(mrb, "host_async instance allocation failed");
-  }
+_Static_assert(offsetof(mochi_download_spans, len) == sizeof(void *),
+               "Goose slice length follows the pointer on wasm32 and native hosts");
 
-  request_id = g_host_next_id;
-  line = goose_vm_capability_request_json(
-      request_id, instance_value, capability, operation, args, callback, &line_len);
-  if (!line || line_len <= 0) {
-    capture_vm_error();
-    return mochi_host_failure(
-        mrb, g_error_len > 0 ? g_error_text : "bad host capability request");
+uint8_t mochi_save_download(uint64_t owner, goose_u8_slice filename, goose_u8_slice mime,
+                            mochi_download_spans spans, goose_u8_slice state, goose_u8_slice scratch) {
+#if defined(__EMSCRIPTEN__) || defined(MOCHI_NATIVE_STANDALONE)
+#ifdef __EMSCRIPTEN__
+  uint32_t parts[1024 * 2];
+  char owner_text[32];
+#else
+  const uint8_t *parts[1024];
+  size_t lengths[1024];
+#endif
+  if (spans.len > 1024) return 0;
+  for (int64_t i = 0; i < spans.len; ++i) {
+    mochi_download_span span = spans.data[i];
+    goose_u8_slice blob = span.scratch ? scratch : state;
+    if (span.start < 0 || span.length < 0 || span.start > blob.len - span.length) return 0;
+#ifdef __EMSCRIPTEN__
+    parts[i * 2] = (uint32_t)(uintptr_t)(blob.data + span.start);
+    parts[i * 2 + 1] = (uint32_t)span.length;
+#else
+    parts[i] = blob.data + span.start;
+    lengths[i] = (size_t)span.length;
+#endif
   }
-  if (line_len > MOCHI_EMIT_CAPACITY - 1 - g_emit_outbox_len) {
-    return mochi_capacity_failure(mrb, "ABI emit bytes", line_len,
-                                  g_emit_outbox_len, MOCHI_EMIT_CAPACITY - 1);
-  }
-  memcpy(g_emit_outbox + g_emit_outbox_len, line, (size_t)line_len);
-  g_emit_outbox_len += (int32_t)line_len;
-  g_emit_outbox[g_emit_outbox_len] = '\0';
-  g_host_next_id += 1;
-  return mrb_fixnum_value(request_id);
+#ifdef __EMSCRIPTEN__
+  format_u64_decimal(owner_text, sizeof(owner_text), owner);
+  return mochi_download_js(owner_text, (const char *)filename.data, (int)filename.len,
+                           (const char *)mime.data, (int)mime.len, parts, (int)spans.len,
+                           g_host_error, sizeof(g_host_error)) == 0;
+#else
+  return mochi_desktop_download((const char *)filename.data, (size_t)filename.len, parts, lengths,
+                                (size_t)spans.len, g_host_error, sizeof(g_host_error)) == 0;
+#endif
+#else
+  copy_cstr_bounded(g_host_error, sizeof(g_host_error), "download requires an application host");
+  return 0;
+#endif
 }
 
 MOCHI_EXPORT
@@ -1838,30 +1384,7 @@ int32_t mochi_init_runtime(void) {
     return -1;
   }
   mochi = mrb_define_module(g_mrb, "Mochi");
-  mrb_define_module_function(g_mrb, mochi, "download", mochi_download_native, MRB_ARGS_REQ(3));
-  mrb_define_module_function(g_mrb, mochi, "fetch", mochi_fetch_native,
-                             MRB_ARGS_REQ(2) | MRB_ARGS_OPT(1));
-  mrb_define_module_function(g_mrb, mochi, "cancel_fetch",
-                             mochi_cancel_fetch_native, MRB_ARGS_REQ(1));
-  mrb_define_module_function(g_mrb, mochi, "emit", mochi_emit_native,
-                             MRB_ARGS_REQ(1) | MRB_ARGS_OPT(1));
-  mrb_define_module_function(g_mrb, mochi, "emit_child", mochi_emit_child_native,
-                             MRB_ARGS_REQ(1) | MRB_ARGS_OPT(1));
-  mrb_define_module_function(g_mrb, mochi, "format_number",
-                             mochi_format_number_native,
-                             MRB_ARGS_REQ(1) | MRB_ARGS_OPT(1));
-  mrb_define_module_function(g_mrb, mochi, "format_date",
-                             mochi_format_date_native,
-                             MRB_ARGS_REQ(1) | MRB_ARGS_OPT(1));
-  mrb_define_module_function(g_mrb, mochi, "format_timestamp",
-                             mochi_format_timestamp_native,
-                             MRB_ARGS_REQ(1) | MRB_ARGS_OPT(1));
-  mrb_define_module_function(g_mrb, mochi, "time_now",
-                             mochi_time_now_native, MRB_ARGS_NONE());
-  mrb_define_module_function(g_mrb, mochi, "host_async",
-                             mochi_host_async_native,
-                             MRB_ARGS_REQ(4));
-  if (g_mrb->exc) {
+  if (!mochi || g_mrb->exc || !goose_vm_register_host_methods(mochi->class_id)) {
     set_error_text("Mochi module registration failed");
     return -1;
   }

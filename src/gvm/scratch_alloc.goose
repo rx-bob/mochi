@@ -215,26 +215,34 @@ fn scratch_object(arena: ScratchArena&, value: MrbValue) -> ArenaObject, bool {
     return arena.objects[index], true;
 }
 
-// Copies `text` into the tick arena and returns a scratch string handle.
-fn scratch_alloc_string(arena: ScratchArena&, text: u8[:]) -> MrbValue {
+// Reserves the object and bytes together so a caller can fill the string directly.
+fn scratch_new_string(arena: ScratchArena&, length: i64) -> MrbValue {
     let index = scratch_take_object(arena, ArenaObjectKind.String);
     if index < 0 {
         return mrb_nil();
     }
-    let offset = scratch_take_bytes(arena, text.len);
+    let offset = scratch_take_bytes(arena, length);
     if offset < 0 {
         arena.objects[index].allocated = false;
         arena.free_objects.push(index);
         return mrb_nil();
     }
-    scratch_write_bytes(arena, offset, text);
     var object = empty_arena_object(ArenaObjectKind.String);
     object.text_offset_bytes = offset;
-    object.text_length_bytes = text.len;
+    object.text_length_bytes = length;
     arena.objects[index] = object;
     arena.allocated_objects_total += 1;
-    arena.allocated_bytes_total += text.len;
+    arena.allocated_bytes_total += length;
     return mrb_arena_value(MRB_ARENA_SCRATCH, index as u32);
+}
+
+fn scratch_alloc_string(arena: ScratchArena&, text: u8[:]) -> MrbValue {
+    let value = scratch_new_string(arena, text.len);
+    let object, ok = scratch_object(arena, value);
+    if ok {
+        scratch_write_bytes(arena, object.text_offset_bytes, text);
+    }
+    return value;
 }
 
 fn scratch_alloc_int64(arena: ScratchArena&, value: i64) -> MrbValue {

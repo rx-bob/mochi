@@ -53,9 +53,6 @@ fn vm_op_jump(machine: Vm&, iseq: u8[:], pc: i64) -> Step {
         return vm_fail(machine, VmError.BadOperand, pc);
     }
     let target = pc + 2 + offset;
-    if target < 0 || target > iseq.len {
-        return vm_fail(machine, VmError.BadOperand, pc + 2);
-    }
     return vm_step_continue(target);
 }
 
@@ -82,9 +79,6 @@ fn vm_op_cond_jump(
         return vm_step_continue(next);
     }
     let target = next + offset;
-    if target < 0 || target > iseq.len {
-        return vm_fail(machine, VmError.BadOperand, next);
-    }
     return vm_step_continue(target);
 }
 

@@ -7,6 +7,7 @@ import.builtins_ext;
 import.collection_arena;
 import.computed;
 import.host_api;
+import.host_native;
 import.scratch_alloc;
 import.slab;
 import.state_pool;
@@ -194,10 +195,7 @@ fn vm_call_user_method(
         machine.error = VmError.ComputedEffect;
         return true, false;
     }
-    for index in 0..args.len {
-        goose_abi_native_set_arg(index, args[index]);
-    }
-    let result = goose_abi_native_call(native_id, receiver, args.len);
+    let result = vm_invoke_native(machine, native_id, receiver, args);
     if result == NATIVE_FAIL {
         machine.error = VmError.NativeError;
         return true, false;
@@ -367,7 +365,7 @@ fn vm_call_string_builtin(
 fn vm_call_builtin(
     machine: Vm&, receiver: MrbValue, method_symbol: u32, args: MrbValue[:]
 ) -> MrbValue, bool {
-    let name = symbol_name(method_symbol);
+    let name = intrinsic_name(method_symbol);
     if machine.pool.computed_depth > 0 && mrb_is_state(receiver)
         && (name == "<<" || name == "push" || name == "pop" || name == "clear"
         || name == "delete" || name == "[]=" || name == "concat" || name == "unshift") {

@@ -347,14 +347,15 @@ fn builtin_hash_new(scratch: ScratchArena&) -> MrbValue {
 // Returns the lookup text for a Hash key. Symbols and strings participate in
 // indifferent lookup; every other value only matches itself.
 fn builtin_hash_key_text(
-    pool: StatePool&, scratch: ScratchArena&, value: MrbValue
+    pool: StatePool&, scratch: ScratchArena&, value: MrbValue, symbol: u8[>..]&
 ) -> const u8[:], bool {
     if mrb_is_symbol(value) {
         let symbol_id = mrb_symbol_id(value);
         if symbol_id >= symbol_count() {
             return "", false;
         }
-        return symbol_name(symbol_id), true;
+        symbol.append(symbol_name(symbol_id));
+        return symbol[..], true;
     }
     if mrb_is_scratch(value) {
         if !scratch_is_string(scratch, value) {
@@ -383,11 +384,13 @@ fn builtin_hash_key_equal(
     if num_is_number(scratch, pool, left) || num_is_number(scratch, pool, right) {
         return num_eql(scratch, pool, left, right);
     }
-    let left_text, left_ok = builtin_hash_key_text(pool, scratch, left);
+    var left_symbol: u8[>..] = [];
+    let left_text, left_ok = builtin_hash_key_text(pool, scratch, left, left_symbol);
     if !left_ok {
         return false;
     }
-    let right_text, right_ok = builtin_hash_key_text(pool, scratch, right);
+    var right_symbol: u8[>..] = [];
+    let right_text, right_ok = builtin_hash_key_text(pool, scratch, right, right_symbol);
     if !right_ok {
         return false;
     }

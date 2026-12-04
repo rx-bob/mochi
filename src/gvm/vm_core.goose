@@ -525,14 +525,6 @@ fn vm_record_pool_entry(file: RiteFile&, record: IrepRecord, local_index: i64) -
     return pool_at(file, index), true;
 }
 
-fn vm_record_pool_text(file: RiteFile&, record: IrepRecord, local_index: i64) -> const u8[:], bool {
-    let entry, ok = vm_record_pool_entry(file, record, local_index);
-    if !ok {
-        return "", false;
-    }
-    return pool_text(file, entry), true;
-}
-
 fn vm_read_register(machine: Vm&, record: IrepRecord, base: i64, a: i64) -> MrbValue, bool {
     if a < 0 || a >= record.nregs {
         return mrb_nil(), false;
@@ -554,6 +546,12 @@ fn vm_operands_available(iseq: u8[:], pc: i64, count: i64) -> bool {
 
 // Returns the required positional arity declared by a leading ENTER instruction.
 // `has_enter` is false for root and class-body IREPs, which take no arguments.
+fn vm_record_required_args(file: RiteFile&, record: IrepRecord) -> i64, bool {
+    var header: u8[4] = [0; 4];
+    let length = read_instruction_window(file, record, 0, header[..]);
+    return vm_required_args(header[..length]);
+}
+
 fn vm_required_args(iseq: u8[:]) -> i64, bool {
     if iseq.len == 0 || iseq[0] != OP_ENTER {
         return 0, false;

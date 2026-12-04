@@ -745,7 +745,7 @@ recursive fn vm_dispatch_block_method(
     machine: Vm&, receiver: MrbValue, symbol: u32, closure: MrbValue,
     self_value: MrbValue, args: MrbValue[:]
 ) -> MrbValue {
-    let name = symbol_name(symbol);
+    let name = intrinsic_name(symbol);
     if vm_is_array_value(machine, receiver) {
         if name == "map" || name == "collect" || name == "each" {
             return vm_iterate_array(machine, receiver, closure, self_value, name != "each");

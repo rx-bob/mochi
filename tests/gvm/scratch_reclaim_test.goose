@@ -219,7 +219,7 @@ fn test_scratch_failure_names_ivar_resource(t: goosetest::Test&) {
         index += 1;
     }
     t.assert_false(vm::scratch_set_ivar(machine.scratch, instance,
-        vm::SCRATCH_CAPACITY_IVARS as u32, vm::mrb_nil()));
+        vm::SCRATCH_CAPACITY_IVARS, vm::mrb_nil()));
     t.assert_true(machine.scratch.failure.active);
     t.assert_eq(vm::ScratchResource.Ivars, machine.scratch.failure.resource);
     t.assert_eq(1, machine.scratch.failure.requested);

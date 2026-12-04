@@ -20,7 +20,7 @@ fn vm_bigint_literal(file: RiteFile&, entry: PoolEntry) -> i64, bool {
     if blob.len != digits + 2 {
         return 0, false;
     }
-    let signed_base = blob[1]as!i8;
+    let signed_base = blob[1]as! i8;
     var base = signed_base as i64;
     let negative = base < 0;
     if negative {
@@ -93,6 +93,28 @@ fn vm_op_load_literal(
     return vm_step_continue(pc + 2);
 }
 
+// Write packaged literals into their scratch slot without a data-stack copy.
+fn vm_load_string_literal(machine: Vm&, entry: PoolEntry) -> MrbValue {
+    if entry.tag != 0 {
+        return scratch_alloc_string(machine.scratch, "");
+    }
+    let start = entry.text_offset_bytes;
+    let length = entry.text_length_bytes;
+    if entry.package_id == NO_PACKAGE_ID {
+        return scratch_alloc_string(machine.scratch, machine.file.data[start..start + length]);
+    }
+    let value = scratch_new_string(machine.scratch, length);
+    let object, ok = scratch_object(machine.scratch, value);
+    if ok && length > 0 {
+        let offset = object.text_offset_bytes;
+        let copied = mochi_slab_read_package(entry.package_id, start, machine.scratch.blob[offset..offset + length]);
+        if copied != length {
+            machine.error = VmError.BadOperand;
+        }
+    }
+    return value;
+}
+
 fn vm_op_string(
     machine: Vm&, frame: CallFrame, record: IrepRecord, iseq: u8[:], pc: i64, op: u8
 ) -> Step {
@@ -101,14 +123,14 @@ fn vm_op_string(
         if !ops.valid {
             return vm_fail(machine, VmError.BadOperand, pc);
         }
-        let text, text_ok = vm_record_pool_text(machine.file, record, ops.b);
+        let entry, text_ok = vm_record_pool_entry(machine.file, record, ops.b);
         if !text_ok {
             return vm_fail(machine, VmError.BadOperand, pc + 2);
         }
         let result = if op == OP_SYMBOL {
-            mrb_symbol(intern_symbol(text))
+            mrb_symbol(intern_symbol(pool_text(machine.file, entry)))
         } else {
-            scratch_alloc_string(machine.scratch, text)
+            vm_load_string_literal(machine, entry)
         };
         if !vm_write_register(machine, record, frame.base, ops.a, result) {
             return vm_fail(machine, VmError.BadOperand, pc + 2);

@@ -283,3 +283,21 @@ fn test_arith_widens_and_overflows(t: goosetest::Test&) {
     t.assert_eq(vm::StepKind.Stop, overflow.kind);
     t.assert_eq(vm::VmError.IntegerOverflow, machine.error);
 }
+
+fn test_jumps_between_package_instruction_windows(t: goosetest::Test&) {
+    vm::abi_open();
+    var code: u8[304] = [0; 304];
+    code[0] = vm::OP_JMP;
+    code[1] = 1;
+    code[2] = 41;
+    code[3] = vm::OP_RETTRUE;
+    code[300] = vm::OP_JMP;
+    code[301] = 254;
+    code[302] = 212;
+    var record = fake_record(2);
+    record.package_id = vm::slab_push_package(code[..])as u32;
+    record.iseq_length_bytes = code.len as u32;
+    t.assert_true(vm::record_push(vm::g_abi_file, record));
+    t.assert_true(vm::mrb_is_true(vm::vm_exec(vm::g_abi_machine, 0, vm::mrb_nil(), -1)));
+    vm::abi_close();
+}

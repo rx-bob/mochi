@@ -161,7 +161,7 @@ fn host_clear_outbox() {
 }
 
 fn host_arg_text(machine: Vm&, value: MrbValue, buf: u8[>..]&) -> const u8[:] {
-    let key_text, ok = builtin_hash_key_text(machine.pool, machine.scratch, value);
+    let key_text, ok = builtin_hash_key_text(machine.pool, machine.scratch, value, buf);
     if ok {
         return key_text;
     }
@@ -221,7 +221,7 @@ fn vm_call_mochi_storage(
         g_host_outbox.append("{\"__host\":\"storage_subscribe\",\"key\":");
         host_append_json_escaped(g_host_outbox, key);
         g_host_outbox.append(",\"instance\":\"");
-        mrb_format_fixnum(g_host_outbox, instance as!i64);
+        mrb_format_fixnum(g_host_outbox, instance as! i64);
         g_host_outbox.append("\",\"callback\":");
         host_append_json_escaped(g_host_outbox, callback);
         g_host_outbox.append("}\n");
@@ -243,8 +243,10 @@ fn vm_call_mochi_events(
     if !has_instance {
         return mrb_false(), true;
     }
-    let event_name, event_ok = builtin_hash_key_text(machine.pool, machine.scratch, args[0]);
-    let callback, callback_ok = builtin_hash_key_text(machine.pool, machine.scratch, args[1]);
+    var event_name_symbol: u8[>..] = [];
+    let event_name, event_ok = builtin_hash_key_text(machine.pool, machine.scratch, args[0], event_name_symbol);
+    var callback_symbol: u8[>..] = [];
+    let callback, callback_ok = builtin_hash_key_text(machine.pool, machine.scratch, args[1], callback_symbol);
     if !event_ok || !callback_ok || event_name.len == 0 || callback.len == 0 ||
     event_name.len > 128 || callback.len > 128 {
         return mrb_false(), true;
@@ -261,7 +263,7 @@ fn vm_call_mochi_events(
     g_host_outbox.append(",\"callback\":");
     host_append_json_escaped(g_host_outbox, callback);
     g_host_outbox.append(",\"instance\":\"");
-    mrb_format_fixnum(g_host_outbox, instance as!i64);
+    mrb_format_fixnum(g_host_outbox, instance as! i64);
     g_host_outbox.append("\"}\n");
     return mrb_true(), true;
 }
@@ -314,8 +316,7 @@ fn vm_call_mochi_timer(
             machine.error = VmError.TimerCallback;
             return mrb_nil(), true;
         }
-        let callback_iseq = record_iseq(machine.file, record_at(machine.file, callback_irep));
-        let required_args, has_enter = vm_required_args(callback_iseq);
+        let required_args, has_enter = vm_record_required_args(machine.file, record_at(machine.file, callback_irep));
         if has_enter && required_args > 0 {
             machine.error = VmError.WrongArity;
             return mrb_nil(), true;
@@ -333,7 +334,7 @@ fn vm_call_mochi_timer(
         g_host_outbox.append(",\"ms\":");
         mrb_format_fixnum(g_host_outbox, ms);
         g_host_outbox.append(",\"instance\":\"");
-        mrb_format_fixnum(g_host_outbox, instance as!i64);
+        mrb_format_fixnum(g_host_outbox, instance as! i64);
         g_host_outbox.append("\",\"callback\":");
         host_append_json_escaped(g_host_outbox, cb);
         g_host_outbox.append("}\n");
@@ -364,7 +365,7 @@ fn vm_call_mochi_timer(
         g_host_outbox.append("{\"__host\":\"timer\",\"kind\":\"cancel\",\"id\":");
         mrb_format_fixnum(g_host_outbox, timer_id);
         g_host_outbox.append(",\"instance\":\"");
-        mrb_format_fixnum(g_host_outbox, instance as!i64);
+        mrb_format_fixnum(g_host_outbox, instance as! i64);
         g_host_outbox.append("\"");
         g_host_outbox.append("}\n");
         return mrb_true(), true;
@@ -389,13 +390,13 @@ fn vm_call_mochi_focus(
         g_host_outbox.append("{\"__host\":\"focus\",\"name\":");
         host_append_json_escaped(g_host_outbox, ref);
         g_host_outbox.append(",\"instance\":\"");
-        mrb_format_fixnum(g_host_outbox, self_val as!i64);
+        mrb_format_fixnum(g_host_outbox, self_val as! i64);
         g_host_outbox.append("\"}\n");
         return mrb_true(), true;
     }
     if name == "restore_focus" && args.len == 0 {
         g_host_outbox.append("{\"__host\":\"restore_focus\",\"instance\":\"");
-        mrb_format_fixnum(g_host_outbox, self_val as!i64);
+        mrb_format_fixnum(g_host_outbox, self_val as! i64);
         g_host_outbox.append("\"}\n");
         return mrb_true(), true;
     }
@@ -438,7 +439,7 @@ fn vm_call_mochi_pointer(
     g_host_outbox.append(",\"reference\":");
     host_append_json_escaped(g_host_outbox, reference[..]);
     g_host_outbox.append(",\"instance\":\"");
-    mrb_format_fixnum(g_host_outbox, instance as!i64);
+    mrb_format_fixnum(g_host_outbox, instance as! i64);
     g_host_outbox.append("\"}\n");
     return mrb_true(), true;
 }
@@ -484,7 +485,7 @@ fn vm_call_mochi_route(
             return mrb_false(), true;
         }
         g_host_outbox.append("{\"__host\":\"route_subscribe\",\"instance\":\"");
-        mrb_format_fixnum(g_host_outbox, instance as!i64);
+        mrb_format_fixnum(g_host_outbox, instance as! i64);
         g_host_outbox.append("\"}\n");
         return mrb_true(), true;
     }

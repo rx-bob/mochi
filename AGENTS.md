@@ -1,3 +1,7 @@
+## Toolchain
+
+Use Goose v2026.5 (runtime `e5a0f153665a`) for native tests and Wasm builds. Run `goosetest test` and `goose scripts/build_wasm.goose` from the repository root.
+
 ## Rules 
 * Python is not allowed 
 * Scripts are written in Goose too 

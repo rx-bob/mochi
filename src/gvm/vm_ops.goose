@@ -64,8 +64,11 @@ recursive fn vm_exec_frame(
     assert(record_index >= 0);
     assert(record_index < record_count(machine.file));
     let record = record_at(machine.file, record_index);
-    let iseq = record_iseq(machine.file, record);
-    if env_frame < 0 && !vm_entry_arity_ok(machine, iseq, args) {
+    var window = InstructionWindow {
+        ..
+    };
+    refill_window(machine.file, record, 0, window);
+    if env_frame < 0 && !vm_entry_arity_ok(machine, window.bytes[..window.length], args) {
         vm_absorb_method_context(machine, record_index);
         return mrb_nil();
     }
@@ -91,10 +94,19 @@ recursive fn vm_exec_frame(
     var running = true;
     var result = mrb_nil();
 
-    while running && pc < iseq.len {
-        let op = iseq[pc];
-        let step = vm_exec_step(machine, frame_index, record, iseq, pc + 1, op);
-        pc = step.pc;
+    while running && pc < record.iseq_length_bytes {
+        refill_window(machine.file, record, pc, window);
+        if window.length == 0 {
+            machine.error = VmError.BadOperand;
+            break;
+        }
+        let local_pc = pc - window.start;
+        let iseq = window.bytes[..window.length];
+        let step = vm_exec_step(machine, frame_index, record, iseq, local_pc + 1, iseq[local_pc]);
+        pc = window.start + step.pc;
+        if pc < 0 || pc > record.iseq_length_bytes {
+            machine.error = VmError.BadOperand;
+        }
         machine.frames[frame_index].pc = pc;
         if machine.pool.error != VmError.Ok && machine.error == VmError.Ok {
             machine.error = machine.pool.error;
