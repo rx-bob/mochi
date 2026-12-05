@@ -6,6 +6,8 @@ compiler/spec_data/** linguist-documentation
 **/spec/** linguist-vendored
 **/*.spec.ts linguist-vendored
 **/*.spec.js linguist-vendored
+*.test.js -linguist-detectable
+*.test.cjs -linguist-detectable
 
 # Exclude generated/build files
 **/build/** linguist-generated
