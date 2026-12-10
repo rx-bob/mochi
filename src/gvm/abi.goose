@@ -73,7 +73,7 @@ fn abi_fail(text: u8[:]) {
 fn abi_format_error_context() -> u8[>..] {
     var text: u8[>..] = [];
     let class_id = g_abi_machine.error_context.class_id;
-    if class_id < state_class_count(g_abi_machine.pool)as u32 {
+    if class_id < state_class_count(g_abi_machine.pool) as u32 {
         text.append(symbol_name(state_class_name_symbol(g_abi_machine.pool, class_id)));
         if g_abi_machine.error_context.method_symbol != NULL_SYMBOL {
             text.append("#");
@@ -372,7 +372,7 @@ fn abi_define_native(
 ) -> i64 {
     abi_clear_error();
     let builtin = class_id >= BUILTIN_ARRAY_CLASS_ID || class_id == ABI_OBJECT_CLASS_ID;
-    if !builtin && class_id >= state_class_count(g_abi_machine.pool)as u32 {
+    if !builtin && class_id >= state_class_count(g_abi_machine.pool) as u32 {
         abi_fail("unknown class");
         return -1;
     }
@@ -409,7 +409,7 @@ fn abi_const_get(name_symbol: u32) -> u64 {
 
 fn abi_obj_new(class_id: u32) -> u64 {
     abi_clear_error();
-    if class_id >= BUILTIN_ARRAY_CLASS_ID || class_id >= state_class_count(g_abi_machine.pool)as u32 {
+    if class_id >= BUILTIN_ARRAY_CLASS_ID || class_id >= state_class_count(g_abi_machine.pool) as u32 {
         abi_fail("unknown class");
         return mrb_nil();
     }
@@ -424,7 +424,7 @@ fn abi_obj_new(class_id: u32) -> u64 {
 // after it so initialization cannot overwrite a parent-supplied input.
 fn abi_obj_new_with_props(class_id: u32, props_json: const u8[:]) -> u64 {
     abi_clear_error();
-    if class_id >= BUILTIN_ARRAY_CLASS_ID || class_id >= state_class_count(g_abi_machine.pool)as u32 {
+    if class_id >= BUILTIN_ARRAY_CLASS_ID || class_id >= state_class_count(g_abi_machine.pool) as u32 {
         abi_fail("unknown class");
         return mrb_nil();
     }

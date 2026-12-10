@@ -240,7 +240,7 @@ fn test_pointer_commands_component_owner(t: goosetest::Test&) {
     var expected: u8[>..] = [];
     expected.append("{\"__host\":\"pointer_capture\",\"pointer_id\":17,");
     expected.append("\"reference\":\"drag_handle\",\"instance\":\"");
-    vm::mrb_format_fixnum(expected, instance as!i64);
+    vm::mrb_format_fixnum(expected, instance as! i64);
     expected.append("\"}\n");
     t.assert_eq(expected[..], vm::host_outbox_bytes());
 
@@ -252,7 +252,7 @@ fn test_pointer_commands_component_owner(t: goosetest::Test&) {
     expected.clear();
     expected.append("{\"__host\":\"pointer_release\",\"pointer_id\":17,");
     expected.append("\"reference\":\"\",\"instance\":\"");
-    vm::mrb_format_fixnum(expected, instance as!i64);
+    vm::mrb_format_fixnum(expected, instance as! i64);
     expected.append("\"}\n");
     t.assert_eq(expected[..], vm::host_outbox_bytes());
     machine.frames.clear();
@@ -335,7 +335,7 @@ fn test_host_route_timer_and_get_attr(t: goosetest::Test&) {
     t.assert_eq(1, vm::mrb_fixnum_value(tid));
     var expected: u8[>..] = [];
     expected.append("{\"__host\":\"timer\",\"kind\":\"after\",\"id\":1,\"ms\":0,\"instance\":\"");
-    vm::mrb_format_fixnum(expected, instance as!i64);
+    vm::mrb_format_fixnum(expected, instance as! i64);
     expected.append("\",\"callback\":\"tick\"}\n");
     t.assert_eq(expected[..], vm::host_outbox_bytes());
     vm::host_clear_outbox();
@@ -346,7 +346,7 @@ fn test_host_route_timer_and_get_attr(t: goosetest::Test&) {
     t.assert_true(vm::mrb_is_true(c_val));
     expected.clear();
     expected.append("{\"__host\":\"timer\",\"kind\":\"cancel\",\"id\":1,\"instance\":\"");
-    vm::mrb_format_fixnum(expected, instance as!i64);
+    vm::mrb_format_fixnum(expected, instance as! i64);
     expected.append("\"}\n");
     t.assert_eq(expected[..], vm::host_outbox_bytes());
     vm::host_clear_outbox();

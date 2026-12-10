@@ -208,7 +208,7 @@ fn scratch_object(arena: ScratchArena&, value: MrbValue) -> ArenaObject, bool {
     if mrb_arena_tag(value) != MRB_ARENA_SCRATCH {
         return empty_arena_object(ArenaObjectKind.String), false;
     }
-    let index = mrb_arena_index(value)as i64;
+    let index = mrb_arena_index(value) as i64;
     if index < 0 || index >= arena.objects.len || !arena.objects[index].allocated {
         return empty_arena_object(ArenaObjectKind.String), false;
     }
@@ -324,7 +324,7 @@ fn scratch_set_ivar(arena: ScratchArena&, instance: MrbValue, key: u32, value: M
     if !ok || object.kind != ArenaObjectKind.Instance {
         return false;
     }
-    let index = mrb_arena_index(instance)as i64;
+    let index = mrb_arena_index(instance) as i64;
     var slot_index = object.ivar_head_index;
     while slot_index >= 0 {
         if arena.ivars[slot_index].key == key {

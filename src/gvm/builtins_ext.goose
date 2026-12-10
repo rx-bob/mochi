@@ -121,7 +121,7 @@ fn numeric_integer_round(
     if precision >= 0 {
         return value, true;
     }
-    let scale = numeric_decimal_scale_i64(-precision)as u64;
+    let scale = numeric_decimal_scale_i64(-precision) as u64;
     var magnitude = value as! u64;
     let negative = value < 0;
     if negative {
@@ -857,12 +857,12 @@ fn builtin_hash_delete(machine: Vm&, hash: MrbValue, key: MrbValue) {
     let keys, vals = vm_collect_hash_pairs(machine, hash);
     let len = builtin_array_length(machine.pool, machine.scratch, keys);
     if mrb_is_scratch(hash) {
-        let idx = mrb_arena_index(hash)as i64;
+        let idx = mrb_arena_index(hash) as i64;
         machine.scratch.objects[idx].items_first_index = -1;
         machine.scratch.objects[idx].items_last_index = -1;
         machine.scratch.objects[idx].item_count = 0;
     } else if mrb_is_state(hash) {
-        let idx = mrb_arena_index(hash)as i64;
+        let idx = mrb_arena_index(hash) as i64;
         machine.pool.objects[idx].items_first_index = -1;
         machine.pool.objects[idx].items_last_index = -1;
         machine.pool.objects[idx].item_count = 0;

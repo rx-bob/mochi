@@ -72,7 +72,7 @@ fn drag_api_command(
     out.append("{\"__host\":");
     drag_append_quoted(out, name);
     out.append(",\"instance\":\"");
-    mrb_format_fixnum(out, instance as!i64);
+    mrb_format_fixnum(out, instance as! i64);
     out.append("\",\"type\":");
     if name == "drag_accept" {
         if !vm_is_string_value(machine, args[0]) {

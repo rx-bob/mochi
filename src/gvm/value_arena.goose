@@ -241,7 +241,7 @@ fn mrb_bool(value: bool) -> MrbValue {
 fn mrb_fixnum(value: i64) -> MrbValue {
     assert(value >= MRB_FIXNUM_MIN);
     assert(value <= MRB_FIXNUM_MAX);
-    let payload = (value as!u64) & MRB_PAYLOAD_MASK;
+    let payload = (value as! u64) & MRB_PAYLOAD_MASK;
     return (MRB_TAG_FIXNUM << MRB_TAG_SHIFT) | payload;
 }
 
@@ -249,9 +249,9 @@ fn mrb_fixnum_value(value: MrbValue) -> i64 {
     assert(mrb_is_fixnum(value));
     let payload = value & MRB_PAYLOAD_MASK;
     if (payload & 0x80000000) != 0 {
-        return (payload | 0xFFFFFFFF00000000)as!i64;
+        return (payload | 0xFFFFFFFF00000000) as! i64;
     }
-    return payload as!i64;
+    return payload as! i64;
 }
 
 // Appends the decimal form of `number`. Integers render without touching an
@@ -272,7 +272,7 @@ fn mrb_format_fixnum(out: u8[>..]&, number: i64) {
     }
     var digits: u8[>..] = [];
     while magnitude > 0 {
-        digits.push((48 + magnitude % 10)as u8);
+        digits.push((48 + magnitude % 10) as u8);
         magnitude /= 10;
     }
     var index = digits.len - 1;
@@ -288,7 +288,7 @@ fn mrb_symbol(symbol_id: u32) -> MrbValue {
 
 fn mrb_symbol_id(value: MrbValue) -> u32 {
     assert(mrb_is_symbol(value));
-    return (value & MRB_PAYLOAD_MASK)as u32;
+    return (value & MRB_PAYLOAD_MASK) as u32;
 }
 
 fn mrb_class(class_id: u32) -> MrbValue {
@@ -297,7 +297,7 @@ fn mrb_class(class_id: u32) -> MrbValue {
 
 fn mrb_class_id(value: MrbValue) -> u32 {
     assert(mrb_is_class(value));
-    return (value & MRB_PAYLOAD_MASK)as u32;
+    return (value & MRB_PAYLOAD_MASK) as u32;
 }
 
 let MRB_BLOCK_RECORD_MASK: u64 = 0x00FFFFFF;
@@ -312,18 +312,18 @@ fn mrb_block_with_env(record_index: i64, env_frame: i64) -> MrbValue {
     assert(record_index >= 0);
     assert(record_index <= MRB_BLOCK_RECORD_MASK as i64);
     let encoded_env: u64 = if env_frame >= 0 && env_frame < 255 {
-        (env_frame + 1)as!u64
+        (env_frame + 1) as! u64
     } else {
         0
     };
     return (MRB_TAG_BLOCK << MRB_TAG_SHIFT)
         | (encoded_env << MRB_BLOCK_ENV_SHIFT)
-        | (record_index as!u64);
+        | (record_index as! u64);
 }
 
 fn mrb_block_record_index(value: MrbValue) -> i64 {
     assert(mrb_is_block(value));
-    return (value & MRB_BLOCK_RECORD_MASK)as i64;
+    return (value & MRB_BLOCK_RECORD_MASK) as i64;
 }
 
 fn mrb_block_env_frame(value: MrbValue) -> i64 {
@@ -358,17 +358,17 @@ fn mrb_typed_arena_value(
 
 fn mrb_arena_tag(value: MrbValue) -> u8 {
     assert(mrb_is_arena(value));
-    return ((value >> MRB_ARENA_TAG_SHIFT) & 1)as u8;
+    return ((value >> MRB_ARENA_TAG_SHIFT) & 1) as u8;
 }
 
 fn mrb_arena_index(value: MrbValue) -> u32 {
     assert(mrb_is_arena(value));
-    return (value & MRB_ARENA_INDEX_MASK)as u32;
+    return (value & MRB_ARENA_INDEX_MASK) as u32;
 }
 
 fn mrb_arena_generation(value: MrbValue) -> u16 {
     assert(mrb_is_arena(value));
-    return ((value >> MRB_ARENA_GENERATION_SHIFT) & MRB_ARENA_GENERATION_MASK)as u16;
+    return ((value >> MRB_ARENA_GENERATION_SHIFT) & MRB_ARENA_GENERATION_MASK) as u16;
 }
 
 fn mrb_is_nil(value: MrbValue) -> bool {

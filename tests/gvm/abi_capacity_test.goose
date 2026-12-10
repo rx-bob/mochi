@@ -94,22 +94,22 @@ fn test_failed_flush_discards_prior_patches(t: goosetest::Test&) {
 }
 
 fn push_u16_be(out: u8[>..]&, value: u16) {
-    out.push((value >> 8)as!u8);
-    out.push(value as!u8);
+    out.push((value >> 8) as! u8);
+    out.push(value as! u8);
 }
 
 fn push_u32_be(out: u8[>..]&, value: u32) {
-    out.push((value >> 24)as!u8);
-    out.push((value >> 16)as!u8);
-    out.push((value >> 8)as!u8);
-    out.push(value as!u8);
+    out.push((value >> 24) as! u8);
+    out.push((value >> 16) as! u8);
+    out.push((value >> 8) as! u8);
+    out.push(value as! u8);
 }
 
 fn put_u32_be(out: u8[>..]&, at: i64, value: u32) {
-    out[at] = (value >> 24)as!u8;
-    out[at + 1] = (value >> 16)as!u8;
-    out[at + 2] = (value >> 8)as!u8;
-    out[at + 3] = value as!u8;
+    out[at] = (value >> 24) as! u8;
+    out[at + 1] = (value >> 16) as! u8;
+    out[at + 2] = (value >> 8) as! u8;
+    out[at + 3] = value as! u8;
 }
 
 fn make_record(
@@ -156,7 +156,7 @@ fn truncated_package() -> u8[>..] {
     out.append("MATZ");
     out.append("0000");
     out.append("IREP");
-    push_u32_be(out, (vm::IREP_SECTION_HEADER_BYTES + irep.len)as u32);
+    push_u32_be(out, (vm::IREP_SECTION_HEADER_BYTES + irep.len) as u32);
     out.append("0400");
     out.append(irep[..]);
     put_u32_be(out, 8, out.len as u32);
@@ -187,7 +187,7 @@ fn truncated_symbol_package() -> u8[>..] {
     out.append("MATZ");
     out.append("0000");
     out.append("IREP");
-    push_u32_be(out, (vm::IREP_SECTION_HEADER_BYTES + irep.len)as u32);
+    push_u32_be(out, (vm::IREP_SECTION_HEADER_BYTES + irep.len) as u32);
     out.append("0400");
     out.append(irep[..]);
     put_u32_be(out, 8, out.len as u32);
@@ -251,7 +251,7 @@ fn test_symbol_hash_bucket_rollback_restores_budget(t: goosetest::Test&) {
     let first = vm::intern_symbol("HashBucketRollbackA");
     let second = vm::intern_symbol("HashBucketRollbackB");
     t.assert_eq(symbols as u32, first);
-    t.assert_eq((symbols + 1)as u32, second);
+    t.assert_eq((symbols + 1) as u32, second);
     t.assert_true(vm::symbol_name(first) == "HashBucketRollbackA");
     t.assert_true(vm::symbol_name(second) == "HashBucketRollbackB");
 

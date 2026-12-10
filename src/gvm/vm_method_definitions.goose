@@ -54,9 +54,9 @@ fn vm_definition_operands(instruction: DefinitionInstruction) -> DefinitionOpera
             ..
         }, false;
     }
-    let a = instruction.iseq[instruction.pc]as i64;
+    let a = instruction.iseq[instruction.pc] as i64;
     let b = if count == 2 {
-        instruction.iseq[instruction.pc + 1]as i64
+        instruction.iseq[instruction.pc + 1] as i64
     } else {
         0
     };

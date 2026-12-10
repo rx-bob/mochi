@@ -223,9 +223,9 @@ fn host_download_method(machine: Vm&, args: MrbValue[:]) -> MrbValue {
         };
         if mrb_is_scratch(part) {
             span.scratch = 1;
-            span.start = machine.scratch.blob.range_index(bytes)as i32;
+            span.start = machine.scratch.blob.range_index(bytes) as i32;
         } else {
-            span.start = machine.pool.blob.range_index(bytes)as i32;
+            span.start = machine.pool.blob.range_index(bytes) as i32;
         }
         spans.push(span);
     }

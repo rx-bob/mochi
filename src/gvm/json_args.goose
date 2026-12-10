@@ -109,17 +109,17 @@ fn json_append_utf8(out: u8[>..]&, code: u32) {
     if code <= 0x7F {
         out.push(code as u8);
     } else if code <= 0x7FF {
-        out.push((0xC0 | (code >> 6))as u8);
-        out.push((0x80 | (code & 0x3F))as u8);
+        out.push((0xC0 | (code >> 6)) as u8);
+        out.push((0x80 | (code & 0x3F)) as u8);
     } else if code <= 0xFFFF {
-        out.push((0xE0 | (code >> 12))as u8);
-        out.push((0x80 | ((code >> 6) & 0x3F))as u8);
-        out.push((0x80 | (code & 0x3F))as u8);
+        out.push((0xE0 | (code >> 12)) as u8);
+        out.push((0x80 | ((code >> 6) & 0x3F)) as u8);
+        out.push((0x80 | (code & 0x3F)) as u8);
     } else {
-        out.push((0xF0 | (code >> 18))as u8);
-        out.push((0x80 | ((code >> 12) & 0x3F))as u8);
-        out.push((0x80 | ((code >> 6) & 0x3F))as u8);
-        out.push((0x80 | (code & 0x3F))as u8);
+        out.push((0xF0 | (code >> 18)) as u8);
+        out.push((0x80 | ((code >> 12) & 0x3F)) as u8);
+        out.push((0x80 | ((code >> 6) & 0x3F)) as u8);
+        out.push((0x80 | (code & 0x3F)) as u8);
     }
 }
 
@@ -409,12 +409,12 @@ fn json_bytes_wrapper(scratch: ScratchArena&, value: MrbValue) -> MrbValue, bool
         (pad_d && !pad_c && (c & 3) != 0) {
             return mrb_nil(), true, false;
         }
-        decoded.push(((a << 2) | (b >> 4))as u8);
+        decoded.push(((a << 2) | (b >> 4)) as u8);
         if !pad_c {
-            decoded.push((((b & 15) << 4) | (c >> 2))as u8);
+            decoded.push((((b & 15) << 4) | (c >> 2)) as u8);
         }
         if !pad_d {
-            decoded.push((((c & 3) << 6) | d)as u8);
+            decoded.push((((c & 3) << 6) | d) as u8);
         }
         index += 4;
     }

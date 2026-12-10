@@ -16,11 +16,11 @@ fn vm_bigint_literal(file: RiteFile&, entry: PoolEntry) -> i64, bool {
     if blob.len < 3 {
         return 0, false;
     }
-    let digits = blob[0]as i64;
+    let digits = blob[0] as i64;
     if blob.len != digits + 2 {
         return 0, false;
     }
-    let signed_base = blob[1]as! i8;
+    let signed_base = blob[1] as! i8;
     var base = signed_base as i64;
     let negative = base < 0;
     if negative {
@@ -47,11 +47,11 @@ fn vm_op_load_literal(
         if !vm_operands_available(iseq, pc, 5) {
             return vm_fail(machine, VmError.BadOperand, pc);
         }
-        let a = iseq[pc]as i64;
-        let b0 = iseq[pc + 1]as u32;
-        let b1 = iseq[pc + 2]as u32;
-        let b2 = iseq[pc + 3]as u32;
-        let b3 = iseq[pc + 4]as u32;
+        let a = iseq[pc] as i64;
+        let b0 = iseq[pc + 1] as u32;
+        let b1 = iseq[pc + 2] as u32;
+        let b2 = iseq[pc + 3] as u32;
+        let b3 = iseq[pc + 4] as u32;
         let raw_u32: u32 = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
         var value = raw_u32 as i64;
         if value >= 2147483648 {

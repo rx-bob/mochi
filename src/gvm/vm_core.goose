@@ -588,7 +588,7 @@ fn vm_read_signed16(iseq: u8[:], pc: i64) -> i64, bool {
     if !vm_operands_available(iseq, pc, 2) {
         return 0, false;
     }
-    let raw = ((iseq[pc]as u16) << 8) | iseq[pc + 1];
+    let raw = ((iseq[pc] as u16) << 8) | iseq[pc + 1];
     let value: i64 = raw;
     if value >= 32768 {
         return value - 65536, true;

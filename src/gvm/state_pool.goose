@@ -244,7 +244,7 @@ fn state_has_byte_capacity(pool: StatePool&, length: i64) -> bool {
 
 // Appends a class definition and returns its immediate class ID.
 fn state_define_class(pool: StatePool&, name_symbol: u32, superclass_id: u32) -> u32 {
-    let class_id = state_class_count(pool)as u32;
+    let class_id = state_class_count(pool) as u32;
     if !class_push(pool, ClassDef {
             name_symbol: name_symbol,
             superclass_id: superclass_id,
@@ -257,12 +257,12 @@ fn state_define_class(pool: StatePool&, name_symbol: u32, superclass_id: u32) ->
 }
 
 fn state_class_name_symbol(pool: StatePool&, class_id: u32) -> u32 {
-    assert(class_id < state_class_count(pool)as u32);
+    assert(class_id < state_class_count(pool) as u32);
     return class_at(pool, class_id).name_symbol;
 }
 
 fn state_class_superclass_id(pool: StatePool&, class_id: u32) -> u32 {
-    assert(class_id < state_class_count(pool)as u32);
+    assert(class_id < state_class_count(pool) as u32);
     return class_at(pool, class_id).superclass_id;
 }
 
@@ -434,7 +434,7 @@ fn state_alloc_string(pool: StatePool&, text: u8[:]) -> MrbValue {
 // clears registration state; reclamation only frees the header once no root or
 // reachable collection refers to it.
 fn state_alloc_instance(pool: StatePool&, class_id: u32) -> MrbValue {
-    assert(class_id < state_class_count(pool)as u32);
+    assert(class_id < state_class_count(pool) as u32);
     pool.error = VmError.Ok;
     let index = state_take_object(pool, ArenaObjectKind.Instance);
     if index < 0 {
@@ -584,7 +584,7 @@ fn state_array_unshift(pool: StatePool&, array: MrbValue, value: MrbValue) -> bo
     if !ok || object.kind != ArenaObjectKind.Array {
         return false;
     }
-    let object_index = mrb_arena_index(array)as i64;
+    let object_index = mrb_arena_index(array) as i64;
     let slot_index = state_take_slot(pool);
     if slot_index < 0 {
         return false;
@@ -613,7 +613,7 @@ fn state_array_pop(pool: StatePool&, array: MrbValue) -> MrbValue, bool {
     if !ok || object.kind != ArenaObjectKind.Array || object.item_count == 0 {
         return mrb_nil(), false;
     }
-    let object_index = mrb_arena_index(array)as i64;
+    let object_index = mrb_arena_index(array) as i64;
     let tail = object.items_last_index;
     let value = pool.slots[tail].value;
     let previous = pool.slots[tail].previous_index;
@@ -736,7 +736,7 @@ fn state_object(pool: StatePool&, value: MrbValue) -> ArenaObject, bool {
     if mrb_arena_tag(value) != MRB_ARENA_STATE {
         return empty_arena_object(ArenaObjectKind.String), false;
     }
-    let index = mrb_arena_index(value)as i64;
+    let index = mrb_arena_index(value) as i64;
     if index < 0 || index >= pool.objects.len {
         return empty_arena_object(ArenaObjectKind.String), false;
     }
@@ -812,7 +812,7 @@ fn state_mark_instance_disposed(pool: StatePool&, instance: MrbValue) -> bool {
     if !ok || object.kind != ArenaObjectKind.Instance {
         return false;
     }
-    let index = mrb_arena_index(instance)as i64;
+    let index = mrb_arena_index(instance) as i64;
     pool.objects[index].disposed = true;
     pool.objects[index].dirty_ivars = mask_clear();
     return true;
@@ -822,7 +822,7 @@ fn state_instance_disposed(pool: StatePool&, value: MrbValue) -> bool {
     if !mrb_is_state(value) {
         return false;
     }
-    let index = mrb_arena_index(value)as i64;
+    let index = mrb_arena_index(value) as i64;
     if index < 0 || index >= pool.objects.len {
         return false;
     }

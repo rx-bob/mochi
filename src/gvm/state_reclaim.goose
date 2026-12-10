@@ -49,7 +49,7 @@ fn gc_mark_push(pool: StatePool&, value: MrbValue) {
     if !ok || !object.allocated {
         return;
     }
-    let index = mrb_arena_index(value)as i64;
+    let index = mrb_arena_index(value) as i64;
     if pool.marks[index] == pool.mark_epoch {
         return;
     }
@@ -164,7 +164,7 @@ fn gc_reclaim_object(pool: StatePool&, index: i64) -> bool {
     } else if object.kind == ArenaObjectKind.Array || object.kind == ArenaObjectKind.Hash {
         gc_release_slots(pool, object.items_first_index);
     }
-    let generation = ((object.generation as u32 + 1) & 0xFFFF)as u16;
+    let generation = ((object.generation as u32 + 1) & 0xFFFF) as u16;
     var empty = empty_arena_object(ArenaObjectKind.String);
     empty.allocated = false;
     empty.generation = generation;

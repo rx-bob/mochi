@@ -170,7 +170,7 @@ fn test_nested_hash_mutation_dirties_owner(t: goosetest::Test&) {
     t.assert_true(vm::state_register_component(pool, instance));
     let items = vm::state_alloc_array(pool);
     t.assert_true(vm::state_set_ivar(pool, scratch, instance, ITEMS_KEY, items));
-    let items_bit = vm::state_ivar_bit_index(pool, instance, ITEMS_KEY)as u8;
+    let items_bit = vm::state_ivar_bit_index(pool, instance, ITEMS_KEY) as u8;
     t.assert_eq(0, items_bit);
     t.assert_true(vm::state_clear_dirty_mask(pool, instance));
 
@@ -245,7 +245,7 @@ fn test_builtin_set_index_dirties_owner(t: goosetest::Test&) {
     let entry = vm::state_alloc_hash(pool);
     t.assert_true(vm::state_array_push(pool, items, entry));
     t.assert_true(vm::state_set_ivar(pool, scratch, instance, ITEMS_KEY, items));
-    let items_bit = vm::state_ivar_bit_index(pool, instance, ITEMS_KEY)as u8;
+    let items_bit = vm::state_ivar_bit_index(pool, instance, ITEMS_KEY) as u8;
     t.assert_true(vm::state_clear_dirty_mask(pool, instance));
 
     t.assert_true(vm::builtin_set_index(pool, scratch, entry, DONE_KEY, vm::mrb_true()));

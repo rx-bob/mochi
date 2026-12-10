@@ -118,7 +118,7 @@ fn scratch_array_unshift(arena: ScratchArena&, array: MrbValue, value: MrbValue)
     if !ok || object.kind != ArenaObjectKind.Array {
         return false;
     }
-    let object_index = mrb_arena_index(array)as i64;
+    let object_index = mrb_arena_index(array) as i64;
     let slot_index = scratch_take_slot(arena);
     if slot_index < 0 {
         return false;
@@ -146,7 +146,7 @@ fn scratch_array_pop(arena: ScratchArena&, array: MrbValue) -> MrbValue, bool {
     if !ok || object.kind != ArenaObjectKind.Array || object.item_count == 0 {
         return mrb_nil(), false;
     }
-    let object_index = mrb_arena_index(array)as i64;
+    let object_index = mrb_arena_index(array) as i64;
     let tail = object.items_last_index;
     let value = arena.slots[tail].value;
     let previous = arena.slots[tail].previous_index;

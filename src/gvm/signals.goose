@@ -106,15 +106,15 @@ fn binding_unregister_all(pool: StatePool&, instance: MrbValue) -> i64 {
 // Appends one little-endian u16. The DOM loader decodes patch headers without
 // depending on host endianness.
 fn binding_append_u16_le(out: u8[>..]&, value: u16) {
-    out.push((value & 0xFF)as u8);
-    out.push((value >> 8)as u8);
+    out.push((value & 0xFF) as u8);
+    out.push((value >> 8) as u8);
 }
 
 fn binding_append_u32_le(out: u8[>..]&, value: u32) {
-    out.push((value & 0xFF)as u8);
-    out.push(((value >> 8) & 0xFF)as u8);
-    out.push(((value >> 16) & 0xFF)as u8);
-    out.push((value >> 24)as u8);
+    out.push((value & 0xFF) as u8);
+    out.push(((value >> 8) & 0xFF) as u8);
+    out.push(((value >> 16) & 0xFF) as u8);
+    out.push((value >> 24) as u8);
 }
 
 // Returns true when a value is an Array or Hash in either arena. The loader's
@@ -220,7 +220,7 @@ fn binding_hash_length(machine: Vm&, value: MrbValue) -> i64 {
 }
 
 fn binding_hash_slot_index(machine: Vm&, value: MrbValue, position: i64) -> i64 {
-    let object_index = mrb_arena_index(value)as i64;
+    let object_index = mrb_arena_index(value) as i64;
     if mrb_is_scratch(value) {
         return scratch_slot_index_at(machine.scratch, object_index, position);
     }
@@ -464,7 +464,7 @@ fn state_get_ivar(pool: StatePool&, instance: MrbValue, key: u32) -> MrbValue, b
     if !ok || object.kind != ArenaObjectKind.Instance {
         return mrb_nil(), false;
     }
-    let instance_index = mrb_arena_index(instance)as i64;
+    let instance_index = mrb_arena_index(instance) as i64;
     var slot_index = object.ivar_head_index;
     while slot_index >= 0 {
         let slot = pool.ivars[slot_index];
@@ -525,7 +525,7 @@ fn state_mark_collection_mutated(pool: StatePool&, collection: MrbValue) {
         if !ok || object.kind != ArenaObjectKind.Instance {
             continue;
         }
-        let instance_index = mrb_arena_index(component)as i64;
+        let instance_index = mrb_arena_index(component) as i64;
         var slot_index = object.ivar_head_index;
         while slot_index >= 0 {
             if state_value_contains(pool, pool.ivars[slot_index].value, collection, 0) {

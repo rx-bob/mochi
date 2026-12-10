@@ -92,7 +92,7 @@ fn parse_pool_int32(
     if !bits_ok {
         return at, ParseError.Truncated;
     }
-    entry.int_value = bits as!i32;
+    entry.int_value = bits as! i32;
     return at + 4, ParseError.Ok;
 }
 
@@ -108,7 +108,7 @@ fn parse_pool_int64(
     if !high_ok || !low_ok {
         return at, ParseError.Truncated;
     }
-    entry.int_value = ((high as u64 << 32) | low)as!i64;
+    entry.int_value = ((high as u64 << 32) | low) as! i64;
     return at + 8, ParseError.Ok;
 }
 
@@ -135,7 +135,7 @@ fn parse_pool_bigint(
     if at + 1 > limit {
         return at, ParseError.Truncated;
     }
-    let digits = data[at]as i64;
+    let digits = data[at] as i64;
     let blob_length = digits + 2;
     if at + blob_length > limit {
         return at, ParseError.Truncated;

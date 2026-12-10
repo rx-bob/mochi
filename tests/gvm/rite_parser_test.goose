@@ -187,22 +187,22 @@ fn base_parts() -> RecordParts {
 }
 
 fn push_u16_be(out: u8[>..]&, value: u16) {
-    out.push((value >> 8)as!u8);
-    out.push(value as!u8);
+    out.push((value >> 8) as! u8);
+    out.push(value as! u8);
 }
 
 fn push_u32_be(out: u8[>..]&, value: u32) {
-    out.push((value >> 24)as!u8);
-    out.push((value >> 16)as!u8);
-    out.push((value >> 8)as!u8);
-    out.push(value as!u8);
+    out.push((value >> 24) as! u8);
+    out.push((value >> 16) as! u8);
+    out.push((value >> 8) as! u8);
+    out.push(value as! u8);
 }
 
 fn put_u32_be(out: u8[>..]&, at: i64, value: u32) {
-    out[at] = (value >> 24)as!u8;
-    out[at + 1] = (value >> 16)as!u8;
-    out[at + 2] = (value >> 8)as!u8;
-    out[at + 3] = value as!u8;
+    out[at] = (value >> 24) as! u8;
+    out[at + 1] = (value >> 16) as! u8;
+    out[at + 2] = (value >> 8) as! u8;
+    out[at + 3] = value as! u8;
 }
 
 fn make_record(parts: RecordParts, children: u8[:]) -> u8[>..] {
@@ -230,7 +230,7 @@ fn make_rite(irep: u8[:]) -> u8[>..] {
     out.append("MATZ");
     out.append("0000");
     out.append("IREP");
-    push_u32_be(out, (vm::IREP_SECTION_HEADER_BYTES + irep.len)as u32);
+    push_u32_be(out, (vm::IREP_SECTION_HEADER_BYTES + irep.len) as u32);
     out.append("0400");
     out.append(irep);
     out.append("END\0");

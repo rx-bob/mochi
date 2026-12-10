@@ -51,7 +51,7 @@ fn run(command: const u8[:]) {
 
 fn generate_goose_c() {
     // The persistent-storage lowering below matches this compiler runtime.
-    run("test \"$(goose --version)\" = 'goose v2026.5 (runtime e5a0f153665a)'");
+    run("test \"$(goose --version)\" = 'goose v2026.6 (runtime 7dae532b125a)'");
     var command: u8[>..] = [];
     command.append("goose -o ");
     command.append(GOOSE_C);

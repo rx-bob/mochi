@@ -295,7 +295,7 @@ fn test_jumps_between_package_instruction_windows(t: goosetest::Test&) {
     code[301] = 254;
     code[302] = 212;
     var record = fake_record(2);
-    record.package_id = vm::slab_push_package(code[..])as u32;
+    record.package_id = vm::slab_push_package(code[..]) as u32;
     record.iseq_length_bytes = code.len as u32;
     t.assert_true(vm::record_push(vm::g_abi_file, record));
     t.assert_true(vm::mrb_is_true(vm::vm_exec(vm::g_abi_machine, 0, vm::mrb_nil(), -1)));

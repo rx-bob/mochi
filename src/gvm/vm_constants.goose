@@ -22,7 +22,7 @@ fn vm_lexical_owner(machine: Vm&, record_index: i64, self_value: MrbValue, env_f
 }
 
 fn vm_qualified_symbol(pool: StatePool&, owner: u32, symbol: u32) -> u32 {
-    if owner >= state_class_count(pool)as u32 {
+    if owner >= state_class_count(pool) as u32 {
         return symbol;
     }
     var name: u8[>..] = [];

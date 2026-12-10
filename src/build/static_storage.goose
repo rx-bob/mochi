@@ -1,5 +1,5 @@
 // Lower default-zero persistent storage initialization directly into its
-// static destination. Goose v2026.5 otherwise zeroes a full bounded-array
+// static destination. Goose otherwise zeroes a full bounded-array
 // temporary on the small data stack before copying it to the global.
 namespace static_storage;
 

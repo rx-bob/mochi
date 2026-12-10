@@ -52,7 +52,7 @@ fn scratch_mark_push(machine: Vm&, value: MrbValue) {
     if !mrb_is_scratch(value) {
         return;
     }
-    let index = mrb_arena_index(value)as i64;
+    let index = mrb_arena_index(value) as i64;
     if index < 0 || index >= machine.scratch.objects.len {
         return;
     }
@@ -91,7 +91,7 @@ fn scratch_mark_payload(machine: Vm&, object: ArenaObject) {
 fn scratch_mark_drain(machine: Vm&) {
     while machine.scratch.mark_stack.len > 0 {
         let value = machine.scratch.mark_stack.pop();
-        let index = mrb_arena_index(value)as i64;
+        let index = mrb_arena_index(value) as i64;
         if index >= 0 && index < machine.scratch.objects.len {
             scratch_mark_payload(machine, machine.scratch.objects[index]);
         }

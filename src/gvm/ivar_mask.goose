@@ -39,11 +39,11 @@ fn mask_set_bit(mask: IvarMask&, bit_index: u16) {
     if bit_index < 64 {
         mask.w0 |= (1 as u64) << (bit_index as u8);
     } else if bit_index < 128 {
-        mask.w1 |= (1 as u64) << ((bit_index - 64)as u8);
+        mask.w1 |= (1 as u64) << ((bit_index - 64) as u8);
     } else if bit_index < 192 {
-        mask.w2 |= (1 as u64) << ((bit_index - 128)as u8);
+        mask.w2 |= (1 as u64) << ((bit_index - 128) as u8);
     } else if bit_index < MAX_TRACKED_IVARS {
-        mask.w3 |= (1 as u64) << ((bit_index - 192)as u8);
+        mask.w3 |= (1 as u64) << ((bit_index - 192) as u8);
     }
 }
 
@@ -119,7 +119,7 @@ fn state_dirty_mask(pool: StatePool&, instance: MrbValue) -> IvarMask {
     if !ok || object.kind != ArenaObjectKind.Instance {
         return mask_clear();
     }
-    return pool.objects[mrb_arena_index(instance)as i64].dirty_ivars;
+    return pool.objects[mrb_arena_index(instance) as i64].dirty_ivars;
 }
 
 fn state_clear_dirty_mask(pool: StatePool&, instance: MrbValue) -> bool {
@@ -127,7 +127,7 @@ fn state_clear_dirty_mask(pool: StatePool&, instance: MrbValue) -> bool {
     if !ok || object.kind != ArenaObjectKind.Instance {
         return false;
     }
-    pool.objects[mrb_arena_index(instance)as i64].dirty_ivars = mask_clear();
+    pool.objects[mrb_arena_index(instance) as i64].dirty_ivars = mask_clear();
     return true;
 }
 

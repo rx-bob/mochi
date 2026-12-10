@@ -336,7 +336,7 @@ fn parse_error_name(err: ParseError) -> u8[:] {
 
 // Returns the interned name of a symbol, or an empty buffer for a null symbol.
 fn symbol_name(id: u32) -> u8[>..] {
-    if id == NULL_SYMBOL || id >= symbol_count()as u32 {
+    if id == NULL_SYMBOL || id >= symbol_count() as u32 {
         return [];
     }
     let entry = symbol_entry_at(id);
@@ -381,7 +381,7 @@ fn intern_symbol_checked(name: u8[:]) -> u32, bool {
     if offset < 0 {
         return NULL_SYMBOL, false;
     }
-    let id = symbol_count()as u32;
+    let id = symbol_count() as u32;
     if !symbol_entry_push(SymbolEntry {
             text_offset_bytes: offset,
             text_length_bytes: name.len,

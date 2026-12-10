@@ -316,9 +316,9 @@ recursive fn vm_sort_merge_runs(
     machine: Vm&, result: MrbValue, keys_array: MrbValue, by_key: bool,
     closure: MrbValue, self_value: MrbValue, comparator_block: bool, length: i64
 ) -> bool {
-    let result_index = mrb_arena_index(result)as i64;
+    let result_index = mrb_arena_index(result) as i64;
     let keys_index = if by_key {
-        mrb_arena_index(keys_array)as i64
+        mrb_arena_index(keys_array) as i64
     } else {
         -1
     };
@@ -533,7 +533,7 @@ recursive fn vm_array_sort_block(
             return mrb_nil();
         }
         scratch_root(machine, keys);
-        let object_index = mrb_arena_index(result)as i64;
+        let object_index = mrb_arena_index(result) as i64;
         var slot = machine.scratch.objects[object_index].items_first_index;
         while slot >= 0 {
             let key = vm_invoke_block(

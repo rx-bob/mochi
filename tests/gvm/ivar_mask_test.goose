@@ -237,7 +237,7 @@ fn test_flush_evaluates_a_binding_above_bit_63(t: goosetest::Test&) {
         let key = if index == 70 {
             ivar_symbol
         } else {
-            (index + 1000)as u32
+            (index + 1000) as u32
         };
         t.assert_true(vm::state_set_ivar(pool, scratch, instance, key, vm::mrb_fixnum(index)));
     }

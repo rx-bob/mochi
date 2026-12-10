@@ -22,7 +22,7 @@ fn files_api_command(command: u8[:], handle: u8[:], out: u8[>..]&, instance: Mrb
     out.append("{\"__host\":\"");
     out.append(command);
     out.append("\",\"instance\":\"");
-    mrb_format_fixnum(out, instance as!i64);
+    mrb_format_fixnum(out, instance as! i64);
     out.append("\",\"handle\":");
     out.push(34);
     binding_json_escape(out, handle);

@@ -192,11 +192,11 @@ fn num_sub_i64(left: i64, right: i64) -> i64, bool {
 
 fn num_mul_i64(left: i64, right: i64) -> i64, bool {
     let negative = (left < 0) != (right < 0);
-    var left_magnitude = left as!u64;
+    var left_magnitude = left as! u64;
     if left < 0 {
         left_magnitude = 0 - left_magnitude;
     }
-    var right_magnitude = right as!u64;
+    var right_magnitude = right as! u64;
     if right < 0 {
         right_magnitude = 0 - right_magnitude;
     }
@@ -213,9 +213,9 @@ fn num_mul_i64(left: i64, right: i64) -> i64, bool {
         if magnitude == NUM_I64_MAGNITUDE {
             return NUM_I64_MIN, true;
         }
-        return -(magnitude as!i64), true;
+        return -(magnitude as! i64), true;
     }
-    return magnitude as!i64, true;
+    return magnitude as! i64, true;
 }
 
 fn num_div_i64(left: i64, right: i64) -> i64, bool {
@@ -659,10 +659,10 @@ fn num_parse_i64_bytes(bytes: u8[:], base: i64, negative: bool) -> i64, bool {
         magnitude = magnitude * unsigned_base + digit;
     }
     if !negative {
-        return magnitude as!i64, true;
+        return magnitude as! i64, true;
     }
     if magnitude == NUM_I64_MAGNITUDE {
         return NUM_I64_MIN, true;
     }
-    return -(magnitude as!i64), true;
+    return -(magnitude as! i64), true;
 }
