@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "targets": [{
+    "name": "core",
+    "build": "goosetest_core.build",
+    "packages": {"vm": "./src/gvm", "static_storage": "./src/build"},
+    "tests": [{"path": "tests", "kind": "unit"}],
+    "exclude": ["tests/fixtures/"],
+    "mirror": {
+      "policy": "strict",
+      "pairs": [{"source": "src", "tests": "tests"}]
+    }
+  }]
+}
