@@ -124,7 +124,7 @@ describe CapacityArtifactBuilder do
       "#define MOCHI_METADATA_MAX_BYTES #{config.metadata_max_bytes}"
     )
 
-    gvm_root = ENV["MOCHI_GVM_DIR"]? || File.expand_path("../../../../mochi-gvm", __DIR__)
+    gvm_root = ENV["MOCHI_GVM_DIR"]? || File.expand_path("../../../mochi-gvm", __DIR__)
     checked_in = File.join(gvm_root, "src", "gvm", "capacity_config.goose")
     if File.file?(checked_in)
       File.read(checked_in).should contain("let METADATA_MAX_BYTES = #{config.metadata_max_bytes};")
@@ -132,7 +132,7 @@ describe CapacityArtifactBuilder do
   end
 
   it "builds distinct bounded runtimes whose embedded profiles match their compiled limits" do
-    gvm_root = ENV["MOCHI_GVM_DIR"]? || File.expand_path("../../../../mochi-gvm", __DIR__)
+    gvm_root = ENV["MOCHI_GVM_DIR"]? || File.expand_path("../../../mochi-gvm", __DIR__)
     profiles = [small_capacity_config(8_192, 1_048_576), small_capacity_config(16_384, 2_097_152)]
     source_module = File.join(gvm_root, "src", "gvm", "capacity_config.goose")
     original_source = Digest::SHA256.hexdigest(File.read(source_module))

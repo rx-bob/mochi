@@ -35,8 +35,8 @@ A negative check moves formatting into the entry closure and must fail.
 
 The compiler copies the current runtime artifacts:
 
-- `../mochi-gvm/dist/mochi-gvm.wasm`
-- `../mochi-gvm/dist/mochi-gvm.js`
+- `mochi-gvm/dist/mochi-gvm.wasm`
+- `mochi-gvm/dist/mochi-gvm.js`
 - `runtime/mochi-loader.js`
 - `runtime/mochi-format.js` when the formatting capability is reachable
 - `runtime/mochi-fetch.js` when the network capability is reachable

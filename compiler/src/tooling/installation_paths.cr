@@ -120,7 +120,7 @@ class InstallationPaths
   end
 
   def gvm_root : String?
-    defaults = [File.expand_path(File.join(@development_root, "..", "mochi-gvm"))]
+    defaults = [File.expand_path(File.join(@development_root, "mochi-gvm"))]
     resolve("MOCHI_GVM_DIR", "gvm_root", defaults, directory: true)
   end
 

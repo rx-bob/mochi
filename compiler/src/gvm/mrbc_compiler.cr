@@ -250,10 +250,10 @@ class MrbcCompiler
     end
 
     if @wasm_path.nil?
-      @warnings << "mochi-gvm.wasm not found; set MOCHI_GVM_WASM or place ../mochi-gvm/dist/mochi-gvm.wasm"
+      @warnings << "mochi-gvm.wasm not found; set MOCHI_GVM_WASM or place mochi-gvm/dist/mochi-gvm.wasm"
     end
     if @js_path.nil?
-      @warnings << "mochi-gvm.js not found; set MOCHI_GVM_JS or place ../mochi-gvm/dist/mochi-gvm.js"
+      @warnings << "mochi-gvm.js not found; set MOCHI_GVM_JS or place mochi-gvm/dist/mochi-gvm.js"
     end
     if @loader_path.nil?
       @warnings << "mochi-loader.js not found; set MOCHI_LOADER or add runtime/mochi-loader.js"

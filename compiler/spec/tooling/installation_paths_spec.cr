@@ -6,10 +6,10 @@ require "digest/sha256"
 require "../../src/tooling/installation_paths"
 
 describe InstallationPaths do
-  it "finds checkout-local mrbc before sibling GVM and then falls back to GVM" do
+  it "finds checkout-local mrbc before GVM and then falls back to GVM" do
     root = File.join(Dir.tempdir, "mochi mrbc discovery #{Random.rand(1_000_000)}")
     checkout = File.join(root, "mochi")
-    gvm_root = File.join(root, "mochi-gvm")
+    gvm_root = File.join(checkout, "mochi-gvm")
     checkout_mrbc = File.join(checkout, "build_wasm", "mruby", "src", "build", "mochi-v2-host", "bin", "mrbc")
     gvm_mrbc = File.join(gvm_root, "build_wasm", "mruby", "src", "build", "mochi-v2-host", "bin", "mrbc")
     [checkout_mrbc, gvm_mrbc].each do |path|

@@ -21,13 +21,6 @@ jobs:
         with:
           submodules: true
 
-      - name: Checkout mochi-gvm sources
-        uses: actions/checkout@v4
-        with:
-          repository: rx-bob/mochi-gvm
-          ref: 31e1a0169c4c4da5e18a804d6dee10528e483ad7
-          path: mochi-gvm
-
       - name: Checkout mruby source
         uses: actions/checkout@v4
         with:

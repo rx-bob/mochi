@@ -121,7 +121,7 @@ the checkout offers the same install operation.
 
 Resource lookup order is explicit environment override, installed resource
 record, then known paths in the Mochi checkout (including its built
-`build_wasm/mruby` compiler), followed by the sibling `../mochi-gvm` checkout.
+`build_wasm/mruby` compiler), followed by the `mochi-gvm` checkout.
 The compiler supports `MOCHI_COMPILER`, `MRBC`,
 `MOCHI_GVM_DIR`, `MOCHI_GVM_WASM`, `MOCHI_GVM_JS`, `MOCHI_LOADER`,
 `MOCHI_FORMAT_HOST`, `MOCHI_INSPECTOR_HOST`,

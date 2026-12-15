@@ -34,7 +34,7 @@ vars:
   COMPILER: '{{.ROOT_DIR}}/compiler/mochi'
   MOTESTPROJ: '{{.ROOT_DIR}}/compiler/motestproj'
   BUNDLE_DIR: '{{.ROOT_DIR}}/build_gvm'
-  GVM_DIR: '{{.ROOT_DIR}}/../mochi-gvm'
+  GVM_DIR: '{{.ROOT_DIR}}/mochi-gvm'
 
 tasks:
   default:

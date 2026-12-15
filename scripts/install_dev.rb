@@ -143,7 +143,7 @@ def main
   if ENV["MOCHI_GVM_DIR"] && !File.directory?(ENV["MOCHI_GVM_DIR"])
     fail_setup("MOCHI_GVM_DIR override #{ENV["MOCHI_GVM_DIR"].inspect} is not a directory")
   end
-  gvm_root = File.expand_path(ENV["MOCHI_GVM_DIR"] || File.join(checkout_root, "..", "mochi-gvm"))
+  gvm_root = File.expand_path(ENV["MOCHI_GVM_DIR"] || File.join(checkout_root, "mochi-gvm"))
   files = runtime_files(checkout_root, gvm_root)
   required = %w[mrbc gvm_wasm gvm_js gvm_capacity loader]
   missing = required.reject { |key| files[key] }
