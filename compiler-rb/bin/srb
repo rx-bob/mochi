@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+
+repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+homebrew_ruby=/opt/homebrew/opt/ruby/bin/ruby
+cd "$repo_root/compiler-rb"
+
+if [ -x "$homebrew_ruby" ]; then
+  BUNDLE_GEMFILE="$repo_root/compiler-rb/Gemfile" XDG_CACHE_HOME="$repo_root/compiler-rb/.cache" PATH="/opt/homebrew/opt/ruby/bin:$PATH" \
+    exec "$homebrew_ruby" -rbundler/setup -e 'load Gem.bin_path("sorbet", "srb")' -- "$@"
+fi
+
+BUNDLE_GEMFILE="$repo_root/compiler-rb/Gemfile" XDG_CACHE_HOME="$repo_root/compiler-rb/.cache" \
+  exec ruby -rbundler/setup -e 'load Gem.bin_path("sorbet", "srb")' -- "$@"

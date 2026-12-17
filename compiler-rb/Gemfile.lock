@@ -1,0 +1,66 @@
+GEM
+  remote: https://rubygems.org/
+  specs:
+    csv (3.3.7)
+    ffi (1.17.4)
+    ffi (1.17.4-aarch64-linux-gnu)
+    ffi (1.17.4-aarch64-linux-musl)
+    ffi (1.17.4-arm64-darwin)
+    ffi (1.17.4-x86_64-darwin)
+    ffi (1.17.4-x86_64-linux-gnu)
+    ffi (1.17.4-x86_64-linux-musl)
+    nokolexbor (0.8.0)
+    nokolexbor (0.8.0-aarch64-linux)
+    nokolexbor (0.8.0-arm64-darwin)
+    nokolexbor (0.8.0-x86_64-darwin)
+    nokolexbor (0.8.0-x86_64-linux)
+    sorbet (0.6.13774)
+      sorbet-static (= 0.6.13774)
+    sorbet-runtime (0.6.13774)
+    sorbet-static (0.6.13774-aarch64-linux)
+    sorbet-static (0.6.13774-universal-darwin)
+    sorbet-static (0.6.13774-x86_64-linux)
+
+PLATFORMS
+  aarch64-linux
+  aarch64-linux-gnu
+  aarch64-linux-musl
+  arm64-darwin
+  universal-darwin
+  x86_64-darwin
+  x86_64-linux
+  x86_64-linux-gnu
+  x86_64-linux-musl
+
+DEPENDENCIES
+  csv
+  ffi
+  nokolexbor (~> 0.8)
+  sorbet
+  sorbet-runtime
+
+CHECKSUMS
+  csv (3.3.7) sha256=15a3f16f6628da8664d455eb634e7f22031bcf53044923caf56975109e71b9f8
+  ffi (1.17.4) sha256=bcd1642e06f0d16fc9e09ac6d49c3a7298b9789bcb58127302f934e437d60acf
+  ffi (1.17.4-aarch64-linux-gnu) sha256=b208f06f91ffd8f5e1193da3cae3d2ccfc27fc36fba577baf698d26d91c080df
+  ffi (1.17.4-aarch64-linux-musl) sha256=9286b7a615f2676245283aef0a0a3b475ae3aae2bb5448baace630bb77b91f39
+  ffi (1.17.4-arm64-darwin) sha256=19071aaf1419251b0a46852abf960e77330a3b334d13a4ab51d58b31a937001b
+  ffi (1.17.4-x86_64-darwin) sha256=aa70390523cf3235096cf64962b709b4cfbd5c082a2cb2ae714eb0fe2ccda496
+  ffi (1.17.4-x86_64-linux-gnu) sha256=9d3db14c2eae074b382fa9c083fe95aec6e0a1451da249eab096c34002bc752d
+  ffi (1.17.4-x86_64-linux-musl) sha256=3fdf9888483de005f8ef8d1cf2d3b20d86626af206cbf780f6a6a12439a9c49e
+  nokolexbor (0.8.0) sha256=efaba9f5e1d30f464f4c826cc507a2ca2f754daf99bd4a0261ec22ebfddded32
+  nokolexbor (0.8.0-aarch64-linux) sha256=6c514beeed469f0cf6aec92829f98ae7a17aacb977917ee12f76de1c19fd66fc
+  nokolexbor (0.8.0-arm64-darwin) sha256=bf450ff93f8564325f70988c23bca7ddd2d68b1e34543ed2c7806b994a6ab6d5
+  nokolexbor (0.8.0-x86_64-darwin) sha256=38b04e7bf077b41dfd7cc210deaed39a154ce408f7f4c2b41d2190720db3c135
+  nokolexbor (0.8.0-x86_64-linux) sha256=ee6ab8b313a5748101dd6f726d1d3b240243b99beefe2d2b1e122b5fdf61c04c
+  sorbet (0.6.13774) sha256=cd19d25d896c98c345f9e82ed1b74c27508f95fd4ef722f4548520252178c19d
+  sorbet-runtime (0.6.13774) sha256=f6fec0588525a3c8782fe5730c7260e9d7c011bfb0e49d56cabe250a19237044
+  sorbet-static (0.6.13774-aarch64-linux) sha256=b3008bc0aed19baa9256abebbf653faa3ebb13a02368f1146201b701fec5049a
+  sorbet-static (0.6.13774-universal-darwin) sha256=b77ec5caf40835576b3610424f6c3cb9fa08852f64c75e242c74b0b9f7078c3c
+  sorbet-static (0.6.13774-x86_64-linux) sha256=66043a719e11c683ed51cdc2d12d093b881328ff2171a86b49d040234db62d40
+
+RUBY VERSION
+  ruby 4.0.10
+
+BUNDLED WITH
+  4.1.0

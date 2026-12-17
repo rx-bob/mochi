@@ -1,0 +1,43 @@
+# typed: strict
+
+require "sorbet-runtime"
+
+module Mochi
+  module Generated
+    class FetchConfigRbFragment
+      extend T::Sig
+      sig { returns(String) }
+      def self.get_ruby_code
+<<'MOCHI_RUBY_SOURCE'
+class FetchConfig
+  attr_reader :method, :headers, :body, :keep_alive
+
+  def initialize(method, headers, body, keep_alive)
+    @method = method
+    @headers = headers
+    @body = body
+    @keep_alive = keep_alive
+  end
+
+  def to_s
+    return "FetchConfig(method:'#{method}', headers:#{headers}, body:#{body}, keep_alive:#{keep_alive})"
+  end
+
+  def to_js
+    rb_hash = {
+      method: method,
+      headers: headers.to_n,
+      keep_alive: keep_alive
+    }
+    # only attach the body on POST and HEAD requests
+    if (method == "POST" || method == "HEAD")
+      rb_hash[:body] = body.to_s
+    end
+    return rb_hash.to_n
+  end
+end
+MOCHI_RUBY_SOURCE
+      end
+    end
+  end
+end
