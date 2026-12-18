@@ -1,8 +1,8 @@
 # Mochi Ruby compiler port
 
 This project mirrors the Crystal compiler's `src/` layout and targets CRuby
-4.0. The parser binds to the same tree-sitter C libraries under
-`../fragments/libs`.
+4.0. Ruby parsing uses CRuby's built-in `prism` library via
+`Mochi::TreeSitter::PrismAdapter`.
 
 Install the locked dependencies with `bundle install`. Run the Ruby compiler
 with `bin/mochi`; that launcher prefers Homebrew CRuby 4 and activates this
