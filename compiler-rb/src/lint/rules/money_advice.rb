@@ -39,7 +39,7 @@ module Mochi
               info = TreeSitter::StringExtractor.template_content_info(method)
               next unless info
               content_start = T.cast(info[0], Integer)
-              raw_content = source.byteslice(content_start...T.cast(info[1], Integer)).to_s
+              raw_content = source.byteslice(content_start, [T.cast(info[1], Integer) - content_start, 0].max).to_s
               decoded = TemplateSource.decode(raw_content, single_quoted: T.cast(info[2], T::Boolean))
               content = decoded.text
               expression_parser = TemplateExpressionParser.new
@@ -146,8 +146,8 @@ module Mochi
 
         sig { params(file: SourceFile, source: String, first: Integer, last: Integer, severity: Severity).returns(Diagnostic) }
         def self.diagnostic(file, source, first, last, severity)
-          prefix = source.byteslice(0...first).to_s
-          suffix = source.byteslice(0...last).to_s
+          prefix = source.byteslice(0, [first, 0].max).to_s
+          suffix = source.byteslice(0, [last, 0].max).to_s
           start_line = prefix.count("\n") + 1
           end_line = suffix.count("\n") + 1
           start_column = prefix.split("\n", -1).last.to_s.length + 1

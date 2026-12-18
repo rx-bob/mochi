@@ -28,15 +28,18 @@ module Mochi
       repo_root = resolve_repo_root
       srb = File.join(repo_root, "compiler-rb", "bin", "srb")
       rbi = File.join(repo_root, "compiler-rb", "sorbet", "app_rbi")
-      stdout, stderr, status = Dir.mktmpdir("mochi-typecheck-") do |temporary_root|
+      temporary_root = Dir.mktmpdir("mochi-typecheck-")
+      begin
         files.each do |file|
           relative = Pathname.new(file).relative_path_from(Pathname.new(@root_dir)).to_s
           destination = File.join(temporary_root, relative)
           FileUtils.mkdir_p(File.dirname(destination))
           File.write(destination, ComponentTypecheckSource.prepare(File.read(file), file))
         end
-        Open3.capture3(srb, "tc", "--no-config", "--dir", temporary_root,
+        stdout, stderr, status = Open3.capture3(srb, "tc", "--no-config", "--dir", temporary_root,
           "--dir", rbi, "--color=never", "--remove-path-prefix", temporary_root, chdir: repo_root)
+      ensure
+        FileUtils.rm_rf(temporary_root)
       end
       if status.success?
         output.puts("✓ No type errors found!")

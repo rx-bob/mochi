@@ -80,7 +80,7 @@ module Mochi
               info = TreeSitter::StringExtractor.template_content_info(method)
               next unless info
               start = T.cast(info[0], Integer)
-              raw_html = source.byteslice(start...T.cast(info[1], Integer)).to_s
+              raw_html = source.byteslice(start, [T.cast(info[1], Integer) - start, 0].max).to_s
               decoded = TemplateSource.decode(raw_html, single_quoted: T.cast(info[2], T::Boolean))
               html = decoded.text
               TemplateElements.scan(html).elements.each do |element|
@@ -99,7 +99,7 @@ module Mochi
                     next
                   end
                   next if attribute.name.downcase.start_with?("bind:")
-                  value = CGI.unescapeHTML(html.byteslice(attribute.value_start...attribute.value_end).to_s)
+                  value = CGI.unescapeHTML(html.byteslice(attribute.value_start, [attribute.value_end - attribute.value_start, 0].max).to_s)
                   problem = literal_problem(prop, value, attribute.bare, TemplateExpressionParser.new)
                   next unless problem
                   issue_start = attribute.bare || value.empty? ? attribute.name_start : attribute.start
@@ -207,7 +207,7 @@ module Mochi
 
         sig { params(source: String, offset: Integer).returns([Integer, Integer]) }
         def self.position(source, offset)
-          prefix = source.byteslice(0...offset).to_s
+          prefix = source.byteslice(0, [offset, 0].max).to_s
           [prefix.count("\n") + 1, prefix.split("\n", -1).last.to_s.length + 1]
         end
 

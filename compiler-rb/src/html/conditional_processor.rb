@@ -67,7 +67,7 @@ module Mochi
           ending_byte = TemplateAttributes.placeholder_end(html, byte_pos)
           ending = byte_to_char(html, ending_byte)
           token_size = html[pos..].to_s.start_with?("{unless ") ? 8 : 4
-          condition = html.byteslice(byte_pos + token_size...ending_byte - 1).to_s.strip
+          condition = html.byteslice(byte_pos + token_size, [ending_byte - 1 - (byte_pos + token_size), 0].max).to_s.strip
           stack << Frame.new(condition, pos, ending, next_id, [], [])
           next_id += 1
           pos = ending
@@ -76,7 +76,7 @@ module Mochi
           ending = byte_to_char(html, ending_byte)
           frame = T.must(stack.last)
           finish_branch(frame, html, pos)
-          frame.condition = html.byteslice(byte_pos + 7...ending_byte - 1).to_s.strip
+          frame.condition = html.byteslice(byte_pos + 7, [ending_byte - 1 - (byte_pos + 7), 0].max).to_s.strip
           frame.content_start = ending
           frame.children = []
           pos = ending
@@ -141,7 +141,7 @@ module Mochi
 
     sig { params(html: String, byte_pos: Integer).returns(Integer) }
     def self.byte_to_char(html, byte_pos)
-      html.byteslice(0...byte_pos).to_s.length
+      html.byteslice(0, [byte_pos, 0].max).to_s.length
     end
     private_class_method :byte_to_char
   end

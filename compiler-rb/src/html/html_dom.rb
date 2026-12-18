@@ -237,7 +237,7 @@ module Mochi
           while i < len && source.getbyte(i) != 60
             i += 1
           end
-          text_buf << source.byteslice(text_start...i).to_s
+          text_buf << source.byteslice(text_start, [i - text_start, 0].max).to_s
           next
         end
 
@@ -332,7 +332,7 @@ module Mochi
         elsif tag_namespace == "html" && RAW_TEXT_ELEMENTS.key?(tag_lower)
           raw_start = i
           close_start, close_end = find_raw_close_tag(source, tag_lower, i)
-          raw_body = source.byteslice(raw_start...close_start).to_s
+          raw_body = source.byteslice(raw_start, [close_start - raw_start, 0].max).to_s
           node.append_child(Node.new(name: "#text", namespace: "html", content: raw_body)) unless raw_body.empty?
           i = close_end
         else
@@ -358,7 +358,7 @@ module Mochi
           break if ch == 38 || ch == 60 || ch == 62
           i += 1
         end
-        out << str.byteslice(start...i).to_s if i > start
+        out << str.byteslice(start, [i - start, 0].max).to_s if i > start
         break if i >= len
 
         b = str.getbyte(i)
@@ -388,7 +388,7 @@ module Mochi
           break if ch == 38 || ch == 60 || ch == 62 || ch == 34
           i += 1
         end
-        out << str.byteslice(start...i).to_s if i > start
+        out << str.byteslice(start, [i - start, 0].max).to_s if i > start
         break if i >= len
 
         b = str.getbyte(i)
@@ -418,7 +418,7 @@ module Mochi
         while i < len && str.getbyte(i) != 38
           i += 1
         end
-        out << str.byteslice(start...i).to_s if i > start
+        out << str.byteslice(start, [i - start, 0].max).to_s if i > start
         break if i >= len
 
         decoded, next_i = decode_entity_at(str, i)
@@ -486,7 +486,7 @@ module Mochi
             next
           end
 
-          raw_name = source.byteslice(attr_start...j).to_s
+          raw_name = source.byteslice(attr_start, [j - attr_start, 0].max).to_s
           attr_name = tag_namespace == "svg" ? raw_name : raw_name.downcase
           j = skip_whitespace(source, j)
 
@@ -502,7 +502,7 @@ module Mochi
                 while j < len && source.getbyte(j) != q
                   j += 1
                 end
-                raw_val = source.byteslice(val_start...j).to_s
+                raw_val = source.byteslice(val_start, [j - val_start, 0].max).to_s
                 j += 1 if j < len && source.getbyte(j) == q
               else
                 val_start = j
@@ -511,7 +511,7 @@ module Mochi
                   break if vb.nil? || vb <= 32 || vb == 62
                   j += 1
                 end
-                raw_val = source.byteslice(val_start...j).to_s
+                raw_val = source.byteslice(val_start, [j - val_start, 0].max).to_s
               end
             end
             node.attributes[attr_name] ||= Attribute.new(attr_name, decode_entities(raw_val), boolean: false)
@@ -668,8 +668,9 @@ module Mochi
                     elsif b >= 65 && b <= 70
                       10 + (b - 65)
                     else
-                      return nil
+                      -1
                     end
+            return nil if digit < 0
             val = (val * 16) + digit
             return nil if val > 0x10FFFF
             idx += 1

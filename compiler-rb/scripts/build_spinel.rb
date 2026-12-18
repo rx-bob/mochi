@@ -198,29 +198,29 @@ module MochiSpinelBuild
     }
   end
 
-  def find_spin_executable(error:)
-    override = ENV["SPIN"]
+  def find_spinel_executable(error:)
+    override = ENV["SPINEL"]
     if override && !override.empty?
       if override.include?(File::SEPARATOR)
         if File.file?(override) && File.executable?(override)
           return File.expand_path(override)
         end
 
-        error.puts("ERROR: SPIN=#{override} is not an executable file.")
+        error.puts("ERROR: SPINEL=#{override} is not an executable file.")
         return nil
       end
 
       found = search_path(override)
       unless found
-        error.puts("ERROR: SPIN=#{override} was not found on PATH.")
+        error.puts("ERROR: SPINEL=#{override} was not found on PATH.")
       end
       return found
     end
 
-    found = search_path("spin")
+    found = search_path("spinel")
     unless found
-      error.puts("ERROR: 'spin' executable not found on PATH.")
-      error.puts("Install matz/spinel so `spin` is on PATH (or set SPIN=/path/to/spin), or re-run with --stage-only.")
+      error.puts("ERROR: 'spinel' executable not found on PATH.")
+      error.puts("Install matz/spinel so `spinel` is on PATH (or set SPINEL=/path/to/spinel), or re-run with --stage-only.")
     end
     found
   end
@@ -235,34 +235,93 @@ module MochiSpinelBuild
     nil
   end
 
-  def invoke_spin_build!(spin_bin:, stage_dir:, output_path:, error:)
+  def resolve_prism_paths(spinel_bin:, error:)
+    spinel_root = File.expand_path("../..", File.realpath(spinel_bin))
+    prism_include = ENV["PRISM_INCLUDE_DIR"]
+    prism_include = File.join(spinel_root, "vendor", "prism", "include") if prism_include.nil? || prism_include.empty?
+    libprism_a = ENV["LIBPRISM_A"]
+    libprism_a = File.join(spinel_root, "build", "libprism.a") if libprism_a.nil? || libprism_a.empty?
+
+    unless File.directory?(prism_include)
+      error.puts("ERROR: Prism include directory not found at #{prism_include} (set PRISM_INCLUDE_DIR).")
+      return nil
+    end
+    unless File.file?(libprism_a)
+      error.puts("ERROR: libprism.a not found at #{libprism_a} (set LIBPRISM_A).")
+      return nil
+    end
+
+    [File.expand_path(prism_include), File.expand_path(libprism_a)]
+  end
+
+  def compile_c_bridges!(stage_dir:, prism_include:, error:)
+    spinel_dir = File.join(stage_dir, "spinel")
+    return [] unless File.directory?(spinel_dir)
+
+    cc_bin = ENV.fetch("CC", "cc")
+    c_sources = Dir.glob(File.join(spinel_dir, "**", "*.c")).sort
+    c_sources.map do |c_path|
+      obj_path = c_path.sub(/\.c\z/, ".o")
+      cmd = [cc_bin, "-O2", "-Wall", "-Wextra", "-I", prism_include, "-c", c_path, "-o", obj_path]
+      ok = system(*cmd)
+      unless ok
+        status = $? ? $?.exitstatus : 1
+        error.puts("ERROR: C bridge compilation failed (exit #{status || 1}): #{cmd.join(" ")}")
+        return nil
+      end
+      obj_path
+    end
+  end
+
+  SPINEL_COMPAT_SHIMS = %w[prism.rb yaml_subset.rb].freeze
+
+  def prepare_spinel_compat_dir!(stage_dir:)
+    compat_dir = File.join(stage_dir, "src", "compat")
+    spinel_compat_dir = File.join(stage_dir, "spinel_compat")
+    FileUtils.rm_rf(spinel_compat_dir)
+    FileUtils.mkdir_p(spinel_compat_dir)
+
+    SPINEL_COMPAT_SHIMS.each do |filename|
+      source = File.join(compat_dir, filename)
+      next unless File.file?(source)
+
+      FileUtils.cp(source, File.join(spinel_compat_dir, filename))
+    end
+    spinel_compat_dir
+  end
+
+  def invoke_spinel_build!(spinel_bin:, stage_dir:, output_path:, error:)
+    prism_paths = resolve_prism_paths(spinel_bin: spinel_bin, error: error)
+    return 1 unless prism_paths
+
+    prism_include, libprism_a = prism_paths
+    bridge_objs = compile_c_bridges!(stage_dir: stage_dir, prism_include: prism_include, error: error)
+    return 1 unless bridge_objs
+
     expanded_output = File.expand_path(output_path)
     FileUtils.mkdir_p(File.dirname(expanded_output))
 
-    compat_dir = File.join(stage_dir, "src", "compat")
+    spinel_compat_dir = prepare_spinel_compat_dir!(stage_dir: stage_dir)
     src_dir = File.join(stage_dir, "src")
     entry_path = File.join(stage_dir, "spinel_main.rb")
-    c_sources = if File.directory?(File.join(stage_dir, "spinel"))
-                  Dir.glob(File.join(stage_dir, "spinel", "**", "*.c")).sort
-                else
-                  []
-                end
+
+    link_inputs = bridge_objs + [libprism_a]
+    link_flags = link_inputs.flat_map { |input| ["--link", input] }
 
     cmd = [
-      spin_bin,
-      "build",
-      "-I", compat_dir,
+      spinel_bin,
+      "-I", spinel_compat_dir,
       "-I", src_dir,
       "-o", expanded_output,
-      entry_path,
-      *c_sources
+      *link_flags,
+      entry_path
     ]
 
     ok = system(*cmd)
     return 0 if ok
 
     status = $? ? $?.exitstatus : 1
-    error.puts("ERROR: `spin build` failed (exit #{status || 1}): #{cmd.join(" ")}")
+    error.puts("ERROR: `spinel` failed (exit #{status || 1}): #{cmd.join(" ")}")
     status || 1
   end
 
@@ -283,11 +342,11 @@ module MochiSpinelBuild
 
     return 0 if options[:stage_only]
 
-    spin_bin = find_spin_executable(error: error)
-    return 1 unless spin_bin
+    spinel_bin = find_spinel_executable(error: error)
+    return 1 unless spinel_bin
 
-    invoke_spin_build!(
-      spin_bin: spin_bin,
+    invoke_spinel_build!(
+      spinel_bin: spinel_bin,
       stage_dir: staged[:stage_dir],
       output_path: options[:output],
       error: error

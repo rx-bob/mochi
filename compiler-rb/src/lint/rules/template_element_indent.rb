@@ -34,7 +34,7 @@ module Mochi
               info = TreeSitter::StringExtractor.template_content_info(method)
               next unless info
               content_start = T.cast(info[0], Integer)
-              raw_content = source.byteslice(content_start...T.cast(info[1], Integer)).to_s
+              raw_content = source.byteslice(content_start, [T.cast(info[1], Integer) - content_start, 0].max).to_s
               decoded = TemplateSource.decode(raw_content, single_quoted: T.cast(info[2], T::Boolean))
               content = decoded.text
               TemplateElements.scan(content).elements.each do |element|
@@ -73,13 +73,13 @@ module Mochi
 
         sig { params(source: String, offset: Integer).returns([Integer, Integer]) }
         def self.position(source, offset)
-          prefix = source.byteslice(0...offset).to_s
+          prefix = source.byteslice(0, [offset, 0].max).to_s
           [prefix.count("\n") + 1, prefix.split("\n", -1).last.to_s.length + 1]
         end
 
         sig { params(source: String, offset: Integer).returns(T::Boolean) }
         def self.line_leading?(source, offset)
-          before = source.byteslice(0...offset).to_s
+          before = source.byteslice(0, [offset, 0].max).to_s
           prefix = before.split("\n", -1).last.to_s
           prefix.each_char.all? { |char| char == " " || char == "\t" }
         end

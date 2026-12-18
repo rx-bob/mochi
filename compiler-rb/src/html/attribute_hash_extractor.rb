@@ -35,7 +35,7 @@ module Mochi
         i = 0
         while i < value.bytesize
           if value.getbyte(i) == 123 && (close = TemplateExpressionParser.matching_brace(value, i))
-            token = value.byteslice(i..close).to_s
+            token = value.byteslice(i, [close - i + 1, 0].max).to_s
             if token.start_with?("{{") && token.end_with?("}}") && (attribute.quote.nil? || parser.hash_literal_intent?(token[1...-1].to_s))
               parser.validate_source!(token[1...-1].to_s, "attribute hash")
               id = hashes.length

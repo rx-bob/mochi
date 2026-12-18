@@ -241,7 +241,8 @@ module Mochi
 
       sig { void }
       def build_classes
-        @units.values.sort_by { |unit| unit.file.relative_path }.each do |unit|
+        @units.keys.sort.each do |relative_path|
+          unit = T.must(@units[relative_path])
           unit.declarations.each do |declaration|
             info = @classes[declaration.qualified_name] ||= ProjectClass.new(declaration.qualified_name)
             info.add(unit, declaration)
@@ -295,7 +296,7 @@ module Mochi
 
       sig { params(source: String, offset: Integer).returns([Integer, Integer]) }
       def position(source, offset)
-        prefix = source.byteslice(0...offset).to_s
+        prefix = source.byteslice(0, [offset, 0].max).to_s
         [prefix.count("\n") + 1, prefix.split("\n", -1).last.to_s.length + 1]
       end
 
@@ -356,8 +357,14 @@ module Mochi
 
       sig { params(node: TreeSitter::Node, block: T.proc.params(node: TreeSitter::Node).void).void }
       def visit_require_nodes(node, &block)
-        yield node if %w[call command].include?(node.type)
-        node.each_named_child { |child| visit_require_nodes(child, &block) }
+        stack = T.let([node], T::Array[TreeSitter::Node])
+        until stack.empty?
+          current = T.must(stack.pop)
+          yield current if %w[call command].include?(current.type)
+          children = T.let([], T::Array[TreeSitter::Node])
+          current.each_named_child { |child| children << child }
+          children.reverse_each { |child| stack.push(child) }
+        end
       end
 
       sig { params(file: SourceFile, method: String, literal: String).returns(T.nilable(SourceFile)) }

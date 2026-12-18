@@ -89,6 +89,9 @@ module Mochi
       2
     rescue StandardError => exception
       error.puts("mochi lint: internal error: #{exception.message}")
+      if ENV["MOCHI_LINT_DEBUG"] && (bt = exception.backtrace)
+        bt.each { |frame| error.puts("  #{frame}") }
+      end
       2
     ensure
       @project_index&.close
@@ -177,8 +180,14 @@ module Mochi
 
     sig { params(node: TreeSitter::Node, block: T.proc.params(node: TreeSitter::Node).void).void }
     def collect_nodes(node, &block)
-      yield node
-      node.each_named_child { |child| collect_nodes(child, &block) }
+      stack = T.let([node], T::Array[TreeSitter::Node])
+      until stack.empty?
+        current = T.must(stack.pop)
+        yield current
+        children = T.let([], T::Array[TreeSitter::Node])
+        current.each_named_child { |child| children << child }
+        children.reverse_each { |child| stack.push(child) }
+      end
     end
 
     sig { params(out: T::Array[Lint::Diagnostic], file: Lint::SourceFile, source: String, methods: T::Array[TreeSitter::Node], config: Lint::Config).void }
@@ -202,7 +211,7 @@ module Mochi
           (node.start_point.row..node.end_point.row).each do |row|
             start = line_start(source, row)
             finish = line_finish(source, row)
-            line = source.byteslice(start...finish).to_s
+            line = source.byteslice(start, [finish - start, 0].max).to_s
             width = line.length
             next unless width > max
             out << diagnostic(file, source, start, finish, "metrics/line-length",
@@ -245,7 +254,7 @@ module Mochi
           end
           start = T.cast(info[0], Integer)
           finish = T.cast(info[1], Integer)
-          raw_template = source.byteslice(start...finish).to_s
+          raw_template = source.byteslice(start, [finish - start, 0].max).to_s
           decoded = Lint::TemplateSource.decode(raw_template, single_quoted: T.cast(info[2], T::Boolean))
           template = decoded.text
           parser = TemplateExpressionParser.new
@@ -344,7 +353,7 @@ module Mochi
         info = TreeSitter::StringExtractor.template_content_info(template_method)
         next unless info
         content_start = T.cast(info[0], Integer)
-        raw_content = source.byteslice(content_start...T.cast(info[1], Integer)).to_s
+        raw_content = source.byteslice(content_start, [T.cast(info[1], Integer) - content_start, 0].max).to_s
         decoded = Lint::TemplateSource.decode(raw_content, single_quoted: T.cast(info[2], T::Boolean))
         content = decoded.text
         parser = TemplateExpressionParser.new
@@ -374,7 +383,7 @@ module Mochi
           next if %w[event $event element $element].include?(normalized_name)
           leading = raw[/\A\s*/].to_s.bytesize
           expression_source_start = attribute.value_start + leading + expression.template_start + 1
-          inner = content.byteslice(expression_source_start..).to_s
+          inner = content.byteslice(expression_source_start, [content.bytesize - expression_source_start, 0].max).to_s
           inner_leading = inner[/\A\s*/].to_s.bytesize
           handler_start = expression_source_start + inner_leading + handler_offset
           next if template_scope_names(content, handler_start).include?(normalized_name)
@@ -483,7 +492,7 @@ module Mochi
     end
 
     sig { params(source: String, start_byte: Integer, end_byte: Integer).returns(String) }
-    def source_slice(source, start_byte, end_byte) = source.byteslice(start_byte...end_byte).to_s
+    def source_slice(source, start_byte, end_byte) = source.byteslice(start_byte, [end_byte - start_byte, 0].max).to_s
 
     sig { params(node: TreeSitter::Node).returns(T.nilable(String)) }
     def non_name_literal_kind(node)
@@ -561,7 +570,7 @@ module Mochi
           info = TreeSitter::StringExtractor.template_content_info(method)
           next unless info
           content_start = T.cast(info[0], Integer)
-          content = source.byteslice(content_start...T.cast(info[1], Integer)).to_s
+          content = source.byteslice(content_start, [T.cast(info[1], Integer) - content_start, 0].max).to_s
           starts = css_content_line_starts(content)
           counts, braces, indentation = css_declaration_layout(content)
           starts.each_index do |line|
@@ -741,7 +750,7 @@ module Mochi
       while index < finish && [9, 32].include?(content.getbyte(index))
         index += 1
       end
-      content.byteslice(start...index).to_s
+      content.byteslice(start, [index - start, 0].max).to_s
     end
 
     sig { params(blocks: T::Array[T.nilable(Integer)], line: Integer).void }
@@ -817,7 +826,7 @@ module Mochi
           info = TreeSitter::StringExtractor.template_content_info(method)
           next unless info
           content_start = T.cast(info[0], Integer)
-          raw_content = source.byteslice(content_start...T.cast(info[1], Integer)).to_s
+          raw_content = source.byteslice(content_start, [T.cast(info[1], Integer) - content_start, 0].max).to_s
           decoded = Lint::TemplateSource.decode(raw_content, single_quoted: T.cast(info[2], T::Boolean))
           lint_template_blocks(out, file, source, decoded, content_start, severity)
         end
@@ -854,7 +863,7 @@ module Mochi
         end
         block_start = index
         block_finish = finish + 1
-        expression = content.byteslice((index + 1)...finish).to_s.strip
+        expression = content.byteslice(index + 1, [finish - (index + 1), 0].max).to_s.strip
         index = block_finish
         next if attrs.any? { |range| block_start >= range[0] && block_start < range[1] }
         kind = template_opener(expression)
@@ -904,7 +913,7 @@ module Mochi
 
     sig { params(content: String, offset: Integer).returns([Integer, Integer]) }
     def source_position(content, offset)
-      prefix = content.byteslice(0...offset).to_s
+      prefix = content.byteslice(0, [offset, 0].max).to_s
       [prefix.count("\n") + 1, prefix.split("\n", -1).last.to_s.length + 1]
     end
 
@@ -913,7 +922,7 @@ module Mochi
       line_start = content.b.rindex("\n", [start - 1, 0].max)
       line_start = line_start ? line_start + 1 : 0
       line_finish = content.b.index("\n", finish) || content.bytesize
-      content.byteslice(line_start...start).to_s.strip.empty? && content.byteslice(finish...line_finish).to_s.strip.empty?
+      content.byteslice(line_start, [start - line_start, 0].max).to_s.strip.empty? && content.byteslice(finish, [line_finish - finish, 0].max).to_s.strip.empty?
     end
 
     sig { params(content: String, block: T::Hash[Symbol, T.untyped], end_start: Integer).returns(T.nilable([Integer, Integer])) }
@@ -924,7 +933,7 @@ module Mochi
       while line < end_line
         line_start = template_line_start(content, line)
         line_end = content.b.index("\n", line_start) || content.bytesize
-        text = content.byteslice(line_start...line_end).to_s
+        text = content.byteslice(line_start, [line_end - line_start, 0].max).to_s
         unless text.strip.empty? || %w[{end} {else}].any? { |marker| text.lstrip.start_with?(marker) } || text.lstrip.start_with?("{elsif ")
           indentation = text[/\A[ \t]*/].to_s.length
           return [line_start + indentation, line_end] if indentation + 1 < minimum
@@ -959,7 +968,7 @@ module Mochi
           info = TreeSitter::StringExtractor.template_content_info(method)
           next unless info
           content_start = T.cast(info[0], Integer)
-          raw_content = source.byteslice(content_start...T.cast(info[1], Integer)).to_s
+          raw_content = source.byteslice(content_start, [T.cast(info[1], Integer) - content_start, 0].max).to_s
           decoded = Lint::TemplateSource.decode(raw_content, single_quoted: T.cast(info[2], T::Boolean))
           emit_nested_block_indentation(out, file, source, decoded, content_start, severity)
         end
@@ -998,7 +1007,7 @@ module Mochi
         end
         start = cursor
         finish = close + 1
-        expression = content.byteslice((cursor + 1)...close).to_s.strip
+        expression = content.byteslice(cursor + 1, [close - (cursor + 1), 0].max).to_s.strip
         cursor = finish
         next if attributes.any? { |range| start >= range[0] && start < range[1] }
         kind = template_opener(expression)
@@ -1066,7 +1075,7 @@ module Mochi
     def template_indent_column(content, offset)
       line_start = content.b.rindex("\n", [offset - 1, 0].max)
       line_start = line_start ? line_start + 1 : 0
-      prefix = content.byteslice(line_start...offset).to_s
+      prefix = content.byteslice(line_start, [offset - line_start, 0].max).to_s
       prefix[/\A[ \t]*/].to_s.length + 1
     end
 
@@ -1074,7 +1083,7 @@ module Mochi
     def template_line_leading?(content, offset)
       line_start = content.b.rindex("\n", [offset - 1, 0].max)
       line_start = line_start ? line_start + 1 : 0
-      content.byteslice(line_start...offset).to_s.each_char.all? { |char| char == " " || char == "\t" }
+      content.byteslice(line_start, [offset - line_start, 0].max).to_s.each_char.all? { |char| char == " " || char == "\t" }
     end
 
     sig { params(out: T::Array[Lint::Diagnostic], file: Lint::SourceFile, source: String, declarations: T::Array[TreeSitter::ClassDecl], config: Lint::Config).void }
@@ -1197,7 +1206,7 @@ module Mochi
         info = TreeSitter::StringExtractor.template_content_info(html_method)
         next unless info
         content_start = T.cast(info[0], Integer)
-        raw_content = source.byteslice(content_start...T.cast(info[1], Integer)).to_s
+        raw_content = source.byteslice(content_start, [T.cast(info[1], Integer) - content_start, 0].max).to_s
         decoded = Lint::TemplateSource.decode(raw_content, single_quoted: T.cast(info[2], T::Boolean))
         content = decoded.text
         attributes = begin
@@ -1370,7 +1379,7 @@ module Mochi
 
     sig { params(source: String, offset: Integer).returns([Integer, Integer]) }
     def position(source, offset)
-      prefix = source.byteslice(0...offset).to_s
+      prefix = source.byteslice(0, [offset, 0].max).to_s
       [prefix.count("\n") + 1, prefix.split("\n", -1).last.to_s.length + 1]
     end
 

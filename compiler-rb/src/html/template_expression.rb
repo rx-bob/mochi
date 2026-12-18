@@ -21,12 +21,13 @@ module Mochi
     def self.from_offsets(source, file, start_byte, end_byte)
       start_line, start_column = position(source, start_byte)
       end_line, end_column = position(source, end_byte)
-      new(file: file, line: start_line, column: start_column, end_line: end_line, end_column: end_column, length: source.byteslice(start_byte...end_byte).to_s.length)
+      slice_len = [end_byte - start_byte, 0].max
+      new(file: file, line: start_line, column: start_column, end_line: end_line, end_column: end_column, length: source.byteslice(start_byte, slice_len).to_s.length)
     end
 
     sig { params(source: String, byte_offset: Integer).returns([Integer, Integer]) }
     def self.position(source, byte_offset)
-      prefix = source.byteslice(0...byte_offset.clamp(0, source.bytesize)).to_s
+      prefix = source.byteslice(0, byte_offset.clamp(0, source.bytesize)).to_s
       line = prefix.count("\n") + 1
       column = prefix.split("\n", -1).last.to_s.length + 1
       [line, column]
@@ -56,7 +57,7 @@ module Mochi
     end
 
     sig { params(template: String).returns(String) }
-    def full_text(template) = template.byteslice(@template_start...@template_end).to_s
+    def full_text(template) = template.byteslice(@template_start, [@template_end - @template_start, 0].max).to_s
   end
 
   class TemplateSourceLocator
@@ -116,7 +117,7 @@ module Mochi
     def find_from(text, start_at)
       return nil if text.empty?
       start = start_at.clamp(@window_start, @window_end)
-      window = @source.byteslice(start...@window_end).to_s
+      window = @source.byteslice(start, [@window_end - start, 0].max).to_s
       index = window.b.index(text.b)
       return nil unless index
       start + index
@@ -158,9 +159,9 @@ module Mochi
           finish = close
           finish -= 1 while finish > start && self.class.whitespace?(T.must(template.getbyte(finish - 1)))
           if start == finish
-            raise TemplateExpressionError.new("empty template placeholder", @locator&.locate(template.byteslice(index..close).to_s, index))
+            raise TemplateExpressionError.new("empty template placeholder", @locator&.locate(template.byteslice(index, [close - index + 1, 0].max).to_s, index))
           end
-          source = template.byteslice(start...finish).to_s
+          source = template.byteslice(start, [finish - start, 0].max).to_s
           expression = TemplateExpression.new(source: source, template_start: index, template_end: close + 1, context: context, scope: scope.dup, span: @locator&.locate(source, index))
           validate!(expression) if validate
           expressions << expression
@@ -187,9 +188,9 @@ module Mochi
       return [text, []] unless open
       close = self.class.matching_delimiter(text, open, 40, 41)
       return [text, []] unless close && close == text.bytesize - 1
-      method_name = text.byteslice(0...open).to_s.strip
+      method_name = text.byteslice(0, open).to_s.strip
       return [text, []] if method_name.empty?
-      [method_name, self.class.split_arguments(text.byteslice((open + 1)...close).to_s)]
+      [method_name, self.class.split_arguments(text.byteslice(open + 1, [close - open - 1, 0].max).to_s)]
     end
 
     sig { params(expression: TemplateExpression).void }
@@ -252,7 +253,7 @@ module Mochi
           depths[slot] = [T.must(depths[slot]) + delta, 0].max
           index += 1
         elsif byte == 44 && depths.all?(&:zero?)
-          segment = text.byteslice(start...index).to_s.strip
+          segment = text.byteslice(start, [index - start, 0].max).to_s.strip
           arguments << segment unless segment.empty?
           start = index + 1
           index += 1
@@ -260,7 +261,7 @@ module Mochi
           index += 1
         end
       end
-      final_segment = text.byteslice(start..).to_s.strip
+      final_segment = text.byteslice(start, [text.bytesize - start, 0].max).to_s.strip
       arguments << final_segment unless final_segment.empty?
       arguments
     end
@@ -272,7 +273,7 @@ module Mochi
       open = TRUSTED_MARKUP_PREFIX.bytesize - 1
       close = matching_delimiter(stripped, open, 40, 41)
       return nil unless close && close == stripped.bytesize - 1
-      inner = stripped.byteslice((open + 1)...close).to_s.strip
+      inner = stripped.byteslice(open + 1, [close - open - 1, 0].max).to_s.strip
       inner.empty? ? nil : inner
     end
 
@@ -284,12 +285,12 @@ module Mochi
       cursor = T.let(0, Integer)
       output = +""
       scan(template, "template", validate: false).each do |expression|
-        output << template.byteslice(cursor...expression.template_start).to_s
+        output << template.byteslice(cursor, [expression.template_start - cursor, 0].max).to_s
         escaped = expression.full_text(template).gsub("&", "&amp;").gsub('"', "&quot;").gsub("'", "&#39;").gsub("<", "&lt;").gsub(">", "&gt;")
         output << escaped
         cursor = expression.template_end
       end
-      output << template.byteslice(cursor..).to_s
+      output << template.byteslice(cursor, [template.bytesize - cursor, 0].max).to_s
       output
     end
 
@@ -303,7 +304,7 @@ module Mochi
           output << (pair == "{{" ? "\uE000" : "\uE001")
           index += 2
         elsif text.getbyte(index) == 123 && (close = matching_brace(text, index))
-          output << text.byteslice(index..close).to_s
+          output << text.byteslice(index, close - index + 1).to_s
           index = close + 1
         else
           output << text.byteslice(index, 1).to_s
@@ -321,9 +322,9 @@ module Mochi
     end
 
     sig { params(text: String, char_index: Integer).returns(Integer) }
-    def self.char_to_byte(text, char_index) = text[0...char_index].to_s.bytesize
+    def self.char_to_byte(text, char_index) = text[0, char_index].to_s.bytesize
     sig { params(text: String, byte_index: Integer).returns(Integer) }
-    def self.byte_to_char(text, byte_index) = text.byteslice(0...byte_index).to_s.length
+    def self.byte_to_char(text, byte_index) = text.byteslice(0, byte_index).to_s.length
 
     sig { params(text: String, open: Integer, open_byte: Integer, close_byte: Integer).returns(T.nilable(Integer)) }
     def self.matching_delimiter(text, open, open_byte, close_byte)

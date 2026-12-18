@@ -84,7 +84,7 @@ module Mochi
           ending = TemplateExpressionParser.matching_brace(html, byte_pos)
           break unless ending
           content_start = TemplateExpressionParser.byte_to_char(html, ending) + 1
-          loop_def = extract_loop_definition(html.byteslice(byte_pos + EACH_TOKEN.bytesize...ending).to_s.strip)
+          loop_def = extract_loop_definition(html.byteslice(byte_pos + EACH_TOKEN.bytesize, [ending - (byte_pos + EACH_TOKEN.bytesize), 0].max).to_s.strip)
           if loop_def
             stack << {loop_def: loop_def, start_pos: pos, content_start: content_start, id: next_id}
             block_stack << true

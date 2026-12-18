@@ -93,7 +93,7 @@ module Mochi
               info = TreeSitter::StringExtractor.template_content_info(html)
               next unless info
               template_start = T.cast(info[0], Integer)
-              raw_template = source.byteslice(template_start...T.cast(info[1], Integer)).to_s
+              raw_template = source.byteslice(template_start, [T.cast(info[1], Integer) - template_start, 0].max).to_s
               decoded = TemplateSource.decode(raw_template, single_quoted: T.cast(info[2], T::Boolean))
               template = decoded.text
               attributes = begin
@@ -278,7 +278,8 @@ module Mochi
           when "unary"
             operand = node.child_by_field_name("operand")
             kind = operand && literal_kind(operand, source)
-            kind if %w[Integer Float].include?(kind) && %w[+ -].include?(source.byteslice(node.start_byte...T.must(operand).start_byte).to_s.strip)
+            op = source.byteslice(node.start_byte, [T.must(operand).start_byte - node.start_byte, 0].max).to_s.strip
+            kind if %w[Integer Float].include?(kind) && %w[+ -].include?(op)
           end
         end
 
@@ -294,7 +295,7 @@ module Mochi
             return nil unless operand
             value = integer_value(operand)
             return nil unless value
-            source_prefix = node.text.byteslice(0...(operand.start_byte - node.start_byte)).to_s.strip
+            source_prefix = node.text.byteslice(0, [operand.start_byte - node.start_byte, 0].max).to_s.strip
             source_prefix == "-" ? -value : source_prefix == "+" ? value : nil
           end
         end
@@ -359,7 +360,7 @@ module Mochi
 
         sig { params(source: String, offset: Integer).returns([Integer, Integer]) }
         def self.position(source, offset)
-          prefix = source.byteslice(0...offset).to_s
+          prefix = source.byteslice(0, [offset, 0].max).to_s
           [prefix.count("\n") + 1, prefix.split("\n", -1).last.to_s.length + 1]
         end
       end

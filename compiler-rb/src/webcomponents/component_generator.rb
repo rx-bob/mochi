@@ -92,8 +92,8 @@ module Mochi
           if trusted_source && binding.type == "attribute"
             raise TemplateExpressionError.new("Mochi.raw is only supported in text content, not in the #{binding.attr_name} attribute", expression.span)
           end
-          before = binding.expression.byteslice(0...expression.template_start).to_s.strip
-          after = binding.expression.byteslice(expression.template_end..).to_s.strip
+          before = binding.expression.byteslice(0, [expression.template_start, 0].max).to_s.strip
+          after = binding.expression.byteslice(expression.template_end, [binding.expression.bytesize - expression.template_end, 0].max).to_s.strip
           standalone = before.empty? && after.empty?
           has_trusted = !trusted_source.nil? || template_parser.scan(binding.expression, context).any? { |candidate| TemplateExpressionParser.trusted_markup_source(candidate.source) }
           kind = if binding.type == "attribute"

@@ -139,40 +139,45 @@ module Mochi
     module TcpSocketMethods
       extend T::Sig
 
+      SOCKET_FDS = T.let({}, T::Hash[Integer, Integer])
+
       sig { params(fd: Integer).void }
       def initialize(fd)
-        @fd = T.let(fd, Integer)
-        @closed = T.let(false, T::Boolean)
+        SOCKET_FDS[T.unsafe(self).object_id] = fd
       end
 
       sig { returns(T.nilable(String)) }
       def gets
-        Kernel.raise IOError, "closed stream" if @closed
-        SocketBridge.tcp_read_line(@fd)
+        fd = SOCKET_FDS[T.unsafe(self).object_id]
+        Kernel.raise IOError, "closed stream" unless fd
+        SocketBridge.tcp_read_line(fd)
       end
 
       sig { params(data: String).returns(Integer) }
       def write(data)
-        Kernel.raise IOError, "closed stream" if @closed
-        SocketBridge.tcp_write_all(@fd, data)
+        fd = SOCKET_FDS[T.unsafe(self).object_id]
+        Kernel.raise IOError, "closed stream" unless fd
+        SocketBridge.tcp_write_all(fd, data)
       end
 
       sig { returns(T::Boolean) }
       def closed?
-        @closed
+        !SOCKET_FDS.key?(T.unsafe(self).object_id)
       end
 
       sig { returns(NilClass) }
       def close
-        return nil if @closed
-        @closed = true
-        SocketBridge.tcp_close(@fd)
+        fd = SOCKET_FDS.delete(T.unsafe(self).object_id)
+        return nil unless fd
+        SocketBridge.tcp_close(fd)
         nil
       end
     end
 
     module TcpServerMethods
       extend T::Sig
+
+      SERVER_FDS = T.let({}, T::Hash[Integer, Integer])
 
       sig { params(host_or_port: T.any(String, Integer), port: T.nilable(Integer)).void }
       def initialize(host_or_port, port = nil)
@@ -183,32 +188,33 @@ module Mochi
           host = host_or_port.to_s
           bind_port = T.must(port)
         end
-        @fd = T.let(SocketBridge.tcp_listen(host, bind_port), Integer)
-        @closed = T.let(false, T::Boolean)
+        SERVER_FDS[T.unsafe(self).object_id] = SocketBridge.tcp_listen(host, bind_port)
       end
 
       sig { returns([String, Integer, String, String]) }
       def addr
-        Kernel.raise IOError, "closed stream" if @closed
-        SocketBridge.tcp_addr(@fd)
+        fd = SERVER_FDS[T.unsafe(self).object_id]
+        Kernel.raise IOError, "closed stream" unless fd
+        SocketBridge.tcp_addr(fd)
       end
 
       sig { returns(::TCPSocket) }
       def accept
-        Kernel.raise IOError, "closed stream" if @closed
-        T.cast(T.unsafe(::TCPSocket).new(SocketBridge.tcp_accept(@fd)), ::TCPSocket)
+        fd = SERVER_FDS[T.unsafe(self).object_id]
+        Kernel.raise IOError, "closed stream" unless fd
+        T.cast(T.unsafe(::TCPSocket).new(SocketBridge.tcp_accept(fd)), ::TCPSocket)
       end
 
       sig { returns(T::Boolean) }
       def closed?
-        @closed
+        !SERVER_FDS.key?(T.unsafe(self).object_id)
       end
 
       sig { returns(NilClass) }
       def close
-        return nil if @closed
-        @closed = true
-        SocketBridge.tcp_close(@fd)
+        fd = SERVER_FDS.delete(T.unsafe(self).object_id)
+        return nil unless fd
+        SocketBridge.tcp_close(fd)
         nil
       end
     end

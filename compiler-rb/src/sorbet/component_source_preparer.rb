@@ -16,7 +16,7 @@ class ComponentTypecheckSource
     edits = T.let([], T::Array[[Integer, Integer, String]])
     visit(tree.root_node, file, edits)
     edits.sort_by(&:first).reverse_each do |first, last, replacement|
-      source = source.byteslice(0...first).to_s + replacement + source.byteslice(last..).to_s
+      source = source.byteslice(0, [first, 0].max).to_s + replacement + source.byteslice(last, [source.bytesize - last, 0].max).to_s
     end
     source
   ensure

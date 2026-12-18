@@ -750,6 +750,12 @@ static pm_location_t extract_node_loc(const pm_node_t *node, int loc_kind) {
             if (loc_kind == MOCHI_PM_LOC_CLOSING) return n->closing_loc;
             break;
         }
+        case PM_RESCUE_NODE: {
+            const pm_rescue_node_t *n = (const pm_rescue_node_t *)node;
+            if (loc_kind == MOCHI_PM_LOC_KEYWORD) return n->keyword_loc;
+            if (loc_kind == MOCHI_PM_LOC_OPERATOR) return n->operator_loc;
+            break;
+        }
         default:
             break;
     }

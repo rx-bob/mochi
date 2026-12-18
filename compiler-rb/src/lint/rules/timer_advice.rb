@@ -77,14 +77,14 @@ module Mochi
               next unless info
               content_start = T.cast(info[0], Integer)
               content_finish = T.cast(info[1], Integer)
-              raw_template = source.byteslice(content_start...content_finish).to_s
+              raw_template = source.byteslice(content_start, [content_finish - content_start, 0].max).to_s
               decoded = TemplateSource.decode(raw_template, single_quoted: T.cast(info[2], T::Boolean))
               template = decoded.text
               document = TemplateElements.scan(template)
               css_method = methods.reverse.find { |method| method_name(method) == "css" && method.type == "method" }
               css = if css_method
                       css_info = TreeSitter::StringExtractor.template_content_info(css_method)
-                      css_info ? source.byteslice(T.cast(css_info[0], Integer)...T.cast(css_info[1], Integer)).to_s : nil
+                      css_info ? source.byteslice(T.cast(css_info[0], Integer), [T.cast(css_info[1], Integer) - T.cast(css_info[0], Integer), 0].max).to_s : nil
                     end
               expression_parser = TemplateExpressionParser.new
               handler_methods = methods.select { |method| method.type == "method" }.to_h { |method| [T.must(method_name(method)), method] }
@@ -102,7 +102,7 @@ module Mochi
 
                 evidence = handler_evidence(body)
                 next if evidence.timer_api
-                driver_markup = template.byteslice(element.start...element.finish).to_s
+                driver_markup = template.byteslice(element.start, [element.finish - element.start, 0].max).to_s
                 driver_state = evidence.restarts.select { |name| driver_markup.include?("@#{name}") }
                 next if driver_state.empty?
                 repeated_work = evidence.mutations.any? { |name| !driver_state.include?(name) } || evidence.nonvisual_api
@@ -228,7 +228,7 @@ module Mochi
 
         sig { params(template: String, attribute: TemplateElements::Attribute).returns(String) }
         def self.attribute_value(template, attribute)
-          CGI.unescapeHTML(template.byteslice(attribute.value_start...attribute.value_end).to_s)
+          CGI.unescapeHTML(template.byteslice(attribute.value_start, [attribute.value_end - attribute.value_start, 0].max).to_s)
         end
 
         sig { params(value: String).returns(T::Array[String]) }
@@ -276,7 +276,7 @@ module Mochi
             if boundary
               if brace = source.index("{".b, after)
                 if closing = source.index("}".b, brace + 1)
-                  return true if hidden_declarations?(source.byteslice(brace + 1...closing).to_s)
+                  return true if hidden_declarations?(source.byteslice(brace + 1, [closing - (brace + 1), 0].max).to_s)
                 end
               end
             end
@@ -339,9 +339,15 @@ module Mochi
 
         sig { params(node: TreeSitter::Node, block: T.proc.params(node: TreeSitter::Node).void).void }
         def self.visit_handler(node, &block)
-          return if %w[method singleton_method class module singleton_class].include?(node.type)
-          yield node
-          node.each_named_child { |child| visit_handler(child, &block) }
+          stack = T.let([node], T::Array[TreeSitter::Node])
+          until stack.empty?
+            current = T.must(stack.pop)
+            next if %w[method singleton_method class module singleton_class].include?(current.type)
+            yield current
+            children = T.let([], T::Array[TreeSitter::Node])
+            current.each_named_child { |child| children << child }
+            children.reverse_each { |child| stack.push(child) }
+          end
         end
 
         sig { params(node: TreeSitter::Node).returns(T::Array[String]) }
@@ -401,7 +407,7 @@ module Mochi
 
         sig { params(source: String, offset: Integer).returns([Integer, Integer]) }
         def self.position(source, offset)
-          prefix = source.byteslice(0...offset).to_s
+          prefix = source.byteslice(0, [offset, 0].max).to_s
           [prefix.count("\n") + 1, prefix.split("\n", -1).last.to_s.length + 1]
         end
       end

@@ -126,7 +126,7 @@ module Mochi
         "host_emit_envelope_bytes" => "MOCHI_EMIT_CAPACITY", "host_event_args_bytes" => "MOCHI_EVENT_ARGS_CAPACITY",
         "host_command_bytes" => "MOCHI_HOST_CAPACITY"
       }
-      header = "#ifndef MOCHI_CAPACITY_PROFILE_H\n#define MOCHI_CAPACITY_PROFILE_H\n"
+      header = +"#ifndef MOCHI_CAPACITY_PROFILE_H\n#define MOCHI_CAPACITY_PROFILE_H\n"
       header << "#define MOCHI_CAPACITY_FINGERPRINT \"#{@config.fingerprint}\"\n"
       header << "#define MOCHI_METADATA_MAX_BYTES #{@config.metadata_max_bytes}\n"
       host.each { |field, macro| header << "#define #{macro} #{@config[field]}\n" }

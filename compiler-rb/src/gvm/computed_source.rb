@@ -17,7 +17,7 @@ module Mochi
       edits = T.let([], T::Array[[Integer, Integer, String]])
       visit(tree.root_node, path, offset, erase, edits)
       edits.sort_by(&:first).reverse_each do |start_byte, end_byte, replacement|
-        source = source.byteslice(0...start_byte).to_s + replacement + source.byteslice(end_byte..).to_s
+        source = source.byteslice(0, [start_byte, 0].max).to_s + replacement + source.byteslice(end_byte, [source.bytesize - end_byte, 0].max).to_s
       end
       source
     ensure

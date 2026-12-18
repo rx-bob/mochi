@@ -218,12 +218,22 @@ module Mochi
 
         sig { params(block: T.proc.params(node: Node).void).void }
         def each_child(&block)
-          all_children.each { |child| block.call(child) }
+          children = all_children
+          i = 0
+          while i < children.length
+            yield T.must(children[i])
+            i += 1
+          end
         end
 
         sig { params(block: T.proc.params(node: Node).void).void }
         def each_named_child(&block)
-          named_children.each { |child| block.call(child) }
+          children = named_children
+          i = 0
+          while i < children.length
+            yield T.must(children[i])
+            i += 1
+          end
         end
 
         protected
@@ -1346,17 +1356,17 @@ module Mochi
             fields_hash["parameters"] = params_node
             named << params_node
           end
-          if raw.body
-            body_node = if raw.end_keyword_loc.nil? && raw.body.is_a?(Prism::StatementsNode) && raw.body.body.length == 1
-                          wrap(raw.body.body.first)
-                        elsif raw.body.is_a?(Prism::BeginNode)
+          if (raw_body = raw.body)
+            body_node = if raw.end_keyword_loc.nil? && raw_body.is_a?(Prism::StatementsNode) && raw_body.body.length == 1
+                          wrap(raw_body.body.first)
+                        elsif raw_body.is_a?(Prism::BeginNode)
                           begin_children = T.let([], T::Array[Node])
-                          build_begin_children(raw.body, begin_children)
-                          bs = begin_children.empty? ? raw.body.location.start_offset : T.must(begin_children.first).start_byte
-                          be = begin_children.empty? ? raw.body.location.end_offset : T.must(begin_children.map(&:end_byte).max)
+                          build_begin_children(raw_body, begin_children)
+                          bs = begin_children.empty? ? raw_body.location.start_offset : T.must(begin_children.first).start_byte
+                          be = begin_children.empty? ? raw_body.location.end_offset : T.must(begin_children.map(&:end_byte).max)
                           make_virtual("body_statement", bs, be, named: begin_children)
                         else
-                          wrap(raw.body)
+                          wrap(raw_body)
                         end
             fields_hash["body"] = body_node
             named << body_node
@@ -1553,21 +1563,21 @@ module Mochi
             fields_hash["parameters"] = params
             named << params
           end
-          if raw.body
+          if (raw_body = raw.body)
             body_type = raw.opening_loc.slice == "do" ? "body_statement" : "block_body"
-            body_node = if raw.body.is_a?(Prism::StatementsNode)
-                          children = statements_children(raw.body)
-                          bs = children.empty? ? raw.body.location.start_offset : T.must(children.first).start_byte
-                          be = children.empty? ? raw.body.location.end_offset : T.must(children.map(&:end_byte).max)
+            body_node = if raw_body.is_a?(Prism::StatementsNode)
+                          children = statements_children(raw_body)
+                          bs = children.empty? ? raw_body.location.start_offset : T.must(children.first).start_byte
+                          be = children.empty? ? raw_body.location.end_offset : T.must(children.map(&:end_byte).max)
                           make_virtual(body_type, bs, be, named: children)
-                        elsif raw.body.is_a?(Prism::BeginNode)
+                        elsif raw_body.is_a?(Prism::BeginNode)
                           children = T.let([], T::Array[Node])
-                          build_begin_children(raw.body, children)
-                          bs = children.empty? ? raw.body.location.start_offset : T.must(children.first).start_byte
-                          be = children.empty? ? raw.body.location.end_offset : T.must(children.map(&:end_byte).max)
+                          build_begin_children(raw_body, children)
+                          bs = children.empty? ? raw_body.location.start_offset : T.must(children.first).start_byte
+                          be = children.empty? ? raw_body.location.end_offset : T.must(children.map(&:end_byte).max)
                           make_virtual(body_type, bs, be, named: children)
                         else
-                          wrap(raw.body)
+                          wrap(raw_body)
                         end
             fields_hash["body"] = body_node
             named << body_node
@@ -1586,10 +1596,10 @@ module Mochi
             fields_hash["parameters"] = params
             named << params
           end
-          if raw.body
-            body_children = raw.body.is_a?(Prism::StatementsNode) ? statements_children(raw.body) : [wrap(raw.body)]
-            bs = raw.body.location.start_offset
-            be = raw.body.location.end_offset
+          if (raw_body = raw.body)
+            body_children = raw_body.is_a?(Prism::StatementsNode) ? statements_children(raw_body) : [wrap(raw_body)]
+            bs = raw_body.location.start_offset
+            be = raw_body.location.end_offset
             blk_s = raw.opening_loc ? raw.opening_loc.start_offset : bs
             blk_e = raw.closing_loc ? raw.closing_loc.end_offset : be
             block_body = make_virtual("block_body", bs, be, named: body_children)
@@ -1749,8 +1759,8 @@ module Mochi
             end
             if raw.subsequent
               sub = raw.subsequent
-              alt = if sub.is_a?(Prism::ElseNode) && sub.statements
-                      sub.statements.body.length == 1 ? wrap(sub.statements.body.first) : wrap(sub.statements)
+              alt = if sub.is_a?(Prism::ElseNode) && (sub_stmts = sub.statements)
+                      sub_stmts.body.length == 1 ? wrap(sub_stmts.body.first) : wrap(sub_stmts)
                     else
                       wrap(sub)
                     end
@@ -1953,6 +1963,7 @@ module Mochi
         sig { void }
         def close
           @closed = true
+          T.unsafe(@prism_result).close if RUBY_ENGINE == "spinel"
         end
 
         sig { void }

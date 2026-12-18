@@ -196,7 +196,7 @@ module Mochi
           unless bytes.bytesize > RITE_HEADER.bytesize && bytes.start_with?(RITE_HEADER)
             raise "invalid RITE header for #{label}"
           end
-          File.binwrite(output_path, bytes.byteslice(RITE_HEADER.bytesize..).to_s)
+          File.binwrite(output_path, bytes.byteslice(RITE_HEADER.bytesize, bytes.bytesize - RITE_HEADER.bytesize).to_s)
         end
       end
       output_path

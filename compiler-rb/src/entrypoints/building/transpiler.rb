@@ -296,7 +296,7 @@ module Mochi
     def component_source_for(source, declaration, declarations, methods_to_remove = [])
       start_byte = declaration.wrapper_start_byte
       end_byte = declaration.wrapper_end_byte
-      region = source.byteslice(start_byte...end_byte).to_s
+      region = source.byteslice(start_byte, [end_byte - start_byte, 0].max).to_s
       removals = declarations.filter_map do |other|
         next if same_declaration?(other, declaration)
         next if other.start_byte < start_byte || other.end_byte > end_byte
@@ -318,6 +318,6 @@ module Mochi
     end
 
     sig { params(source: String, offset: Integer).returns(Integer) }
-    def source_line(source, offset) = source.byteslice(0...offset).to_s.count("\n") + 1
+    def source_line(source, offset) = source.byteslice(0, [offset, 0].max).to_s.count("\n") + 1
   end
 end

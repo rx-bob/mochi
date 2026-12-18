@@ -43,7 +43,7 @@ module Mochi
               info = TreeSitter::StringExtractor.template_content_info(method)
               next unless info
               start = T.cast(info[0], Integer)
-              raw_template = source.byteslice(start...T.cast(info[1], Integer)).to_s
+              raw_template = source.byteslice(start, [T.cast(info[1], Integer) - start, 0].max).to_s
               decoded = TemplateSource.decode(raw_template, single_quoted: T.cast(info[2], T::Boolean))
               audit = Audit.new(file, source, decoded, start)
               result.concat(audit.control_issues(control_severity)) if control_severity
@@ -279,9 +279,9 @@ module Mochi
           end
 
           sig { params(attribute: TemplateElements::Attribute).returns(String) }
-          def attribute_text(attribute) = CGI.unescapeHTML(@template.byteslice(attribute.value_start...attribute.value_end).to_s)
+          def attribute_text(attribute) = CGI.unescapeHTML(@template.byteslice(attribute.value_start, [attribute.value_end - attribute.value_start, 0].max).to_s)
           sig { params(segment: TemplateElements::TextSegment).returns(String) }
-          def text_value(segment) = CGI.unescapeHTML(@template.byteslice(segment.start...segment.finish).to_s)
+          def text_value(segment) = CGI.unescapeHTML(@template.byteslice(segment.start, [segment.finish - segment.start, 0].max).to_s)
 
           sig { params(element: TemplateElements::Element, severity: Severity, rule: String, message: String, suggestion: String).returns(Diagnostic) }
           def issue(element, severity, rule, message, suggestion)
@@ -306,7 +306,7 @@ module Mochi
 
         sig { params(source: String, offset: Integer).returns([Integer, Integer]) }
         def self.position(source, offset)
-          prefix = source.byteslice(0...offset).to_s
+          prefix = source.byteslice(0, [offset, 0].max).to_s
           [prefix.count("\n") + 1, prefix.split("\n", -1).last.to_s.length + 1]
         end
       end

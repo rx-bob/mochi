@@ -22,7 +22,7 @@ module Mochi
     def self.generate_method(conditional, method_name = "__mochi_attr_cond_#{conditional.id}", scope = [])
       source = conditional.original_string
       blocks = ConditionalProcessor.extract_conditionals(source).sort_by(&:start_pos)
-      body = "    _parts = []\n"
+      body = +"    _parts = []\n"
       last_pos = T.let(0, Integer)
       blocks.each do |block|
         if block.start_pos > last_pos
@@ -61,11 +61,11 @@ module Mochi
       output = +""
       cursor = T.let(0, Integer)
       TemplateExpressionParser.new.scan(escaped, "attribute").each do |expression|
-        output << literal_part(escaped.byteslice(cursor...expression.template_start).to_s)
+        output << literal_part(escaped.byteslice(cursor, [expression.template_start - cursor, 0].max).to_s)
         output << "\#{#{expression.source}}"
         cursor = expression.template_end
       end
-      output << literal_part(escaped.byteslice(cursor..).to_s)
+      output << literal_part(escaped.byteslice(cursor, [escaped.bytesize - cursor, 0].max).to_s)
       output
     end
 

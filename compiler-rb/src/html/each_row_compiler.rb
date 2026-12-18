@@ -131,7 +131,7 @@ module Mochi
         [expression.template_start, expression.template_end, sentinel(slot)]
       end
       replacements.sort_by { |start, _finish, _token| -start }.each do |start, finish, token|
-        compiled_template = compiled_template.byteslice(0...start).to_s + token + compiled_template.byteslice(finish..).to_s
+        compiled_template = compiled_template.byteslice(0, [start, 0].max).to_s + token + compiled_template.byteslice(finish, [compiled_template.bytesize - finish, 0].max).to_s
       end
 
       validate_context_nesting(parser.html_safe(compiled_template), context, row_span)

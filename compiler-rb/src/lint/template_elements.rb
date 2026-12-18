@@ -152,7 +152,7 @@ module Mochi
           inner_end = close
           inner_start += 1 while inner_start < inner_end && whitespace?(@text.getbyte(inner_start))
           inner_end -= 1 while inner_end > inner_start && whitespace?(@text.getbyte(inner_end - 1))
-          source = @text.byteslice(inner_start...inner_end).to_s
+          source = @text.byteslice(inner_start, [inner_end - inner_start, 0].max).to_s
           @stack.last&.dynamic_content = true unless structural?(source)
           @index = close + 1
         end
@@ -170,7 +170,7 @@ module Mochi
           name_start = index
           index += 1 while index < @text.bytesize && name_byte?(@text.getbyte(index))
           name_end = index
-          tag = @text.byteslice(name_start...name_end).to_s.downcase
+          tag = @text.byteslice(name_start, [name_end - name_start, 0].max).to_s.downcase
           if tag.empty?
             start_text; @index += 1; return
           end
@@ -194,7 +194,7 @@ module Mochi
             attr_start = index
             index += 1 while index < @text.bytesize && name_byte?(@text.getbyte(index))
             name_end_attr = index
-            name = @text.byteslice(attr_start...name_end_attr).to_s
+            name = @text.byteslice(attr_start, [name_end_attr - attr_start, 0].max).to_s
             index = skip_whitespace(index)
             value_start = index
             value_end = index
@@ -262,7 +262,7 @@ module Mochi
           index = skip_whitespace(start + 2)
           name_start = index
           index += 1 while index < @text.bytesize && name_byte?(@text.getbyte(index))
-          tag = @text.byteslice(name_start...index).to_s.downcase
+          tag = @text.byteslice(name_start, [index - name_start, 0].max).to_s.downcase
           close = @text.b.index(">", index)
           next_index = close ? close + 1 : @text.bytesize
           close_element(tag, start, next_index) unless tag.empty?
@@ -304,7 +304,7 @@ module Mochi
         def hash_spread?(index, close, quoted)
           return false unless @text.getbyte(index + 1) == 123
           return true unless quoted
-          token = @text.byteslice(index...(close + 1)).to_s
+          token = @text.byteslice(index, [close + 1 - index, 0].max).to_s
           @parser.hash_literal_intent?(token[1...-1].to_s)
         end
 

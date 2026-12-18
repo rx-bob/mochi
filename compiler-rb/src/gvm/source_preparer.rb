@@ -102,13 +102,14 @@ module Mochi
       cursor = 0
       ranges.sort_by(&:first).each do |start_byte, end_byte|
         next if end_byte <= cursor
-        output << source.byteslice(cursor...start_byte).to_s if start_byte > cursor
-        source.byteslice([start_byte, cursor].max...end_byte).to_s.each_byte do |byte|
+        output << source.byteslice(cursor, [start_byte - cursor, 0].max).to_s if start_byte > cursor
+        slice_start = [start_byte, cursor].max
+        source.byteslice(slice_start, [end_byte - slice_start, 0].max).to_s.each_byte do |byte|
           output << (byte == 10 ? "\n" : " ")
         end
         cursor = end_byte
       end
-      output << source.byteslice(cursor..).to_s if cursor < source.bytesize
+      output << source.byteslice(cursor, [source.bytesize - cursor, 0].max).to_s if cursor < source.bytesize
       output
     end
   end

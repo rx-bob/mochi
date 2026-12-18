@@ -76,10 +76,14 @@ module Mochi
 
     sig { params(block: T.proc.params(fragment: EachRowFragment).void).void }
     def each_template(&block)
-      yield self
-      @children.each { |child| T.cast(child, EachRowFragment).each_template(&block) }
-      @conditionals.each do |conditional|
-        conditional.branches.each { |branch| T.cast(branch, EachRowFragment).each_template(&block) }
+      stack = T.let([self], T::Array[EachRowFragment])
+      until stack.empty?
+        current = T.must(stack.pop)
+        yield current
+        current.conditionals.reverse_each do |conditional|
+          conditional.branches.reverse_each { |branch| stack.push(T.cast(branch, EachRowFragment)) }
+        end
+        current.children.reverse_each { |child| stack.push(T.cast(child, EachRowFragment)) }
       end
     end
 

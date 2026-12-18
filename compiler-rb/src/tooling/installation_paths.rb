@@ -251,7 +251,7 @@ module Mochi
     def record_value(key)
       value = @record && @record[key]
       return nil if value.nil?
-      return value if value.is_a?(String)
+      return value.to_s if value.is_a?(String)
 
       raise setup_error("installation record #{@record_path} has invalid '#{key}' path; rerun `task install`")
     end
@@ -265,7 +265,7 @@ module Mochi
       end
       value = adapters[host]
       return nil if value.nil?
-      return value if value.is_a?(String)
+      return value.to_s if value.is_a?(String)
 
       raise setup_error("installation record #{@record_path} has invalid host adapter '#{host}'; rerun `task install`")
     end

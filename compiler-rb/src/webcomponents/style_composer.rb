@@ -74,7 +74,7 @@ module Mochi
           ending = css.index("*/", i + 2)
           fail_css(context, path, line, "unclosed comment") unless ending
           ending = T.must(ending)
-          line += T.must(css.byteslice(i...(ending + 2))).count("\n")
+          line += T.must(css.byteslice(i, [ending + 2 - i, 0].max)).count("\n")
           i = ending + 2
         elsif [34, 39].include?(byte)
           quote = T.let(T.must(byte), Integer)
@@ -89,7 +89,7 @@ module Mochi
             cursor += 1
           end
           fail_css(context, path, line, "unclosed string") unless css.getbyte(cursor - 1) == quote
-          part = css.byteslice(i...cursor)
+          part = css.byteslice(i, [cursor - i, 0].max)
           line += T.must(part).count("\n")
           seen_css = true if depth.zero?
           i = cursor
@@ -106,7 +106,7 @@ module Mochi
         elsif byte == 64 && depth.zero? && css.byteslice(i, 7) == "@import" && [nil, 9, 10, 12, 13, 32].include?(css.getbyte(i + 7))
           fail_css(context, path, line, "@import must appear before local CSS") if seen_css
           ref, ending, newlines = parse_import(css, i, path, context, line)
-          local << css.byteslice(segment...i)
+          local << css.byteslice(segment, [i - segment, 0].max).to_s
           imports << ref
           line += newlines
           i = ending
@@ -118,7 +118,7 @@ module Mochi
         end
       end
       fail_css(context, path, line, "unclosed block") unless depth.zero?
-      local << css.byteslice(segment..).to_s
+      local << css.byteslice(segment, [css.bytesize - segment, 0].max).to_s
       [local, imports]
     end
 
@@ -139,14 +139,14 @@ module Mochi
         cursor += css.getbyte(cursor) == 92 ? 2 : 1
       end
       fail_css(context, path, line, "unclosed CSS import path") if cursor >= css.bytesize
-      import_path = css.byteslice(start...cursor)
+      import_path = css.byteslice(start, [cursor - start, 0].max)
       cursor += 1
       cursor += 1 while (current = css.getbyte(cursor)) && current <= 32
       cursor += 1 if css.getbyte(cursor) == 41
       cursor += 1 while (current = css.getbyte(cursor)) && current <= 32
       fail_css(context, path, line, "CSS import must end with a semicolon") unless css.getbyte(cursor) == 59
       ending = cursor + 1
-      [ImportRef.new(path: T.must(import_path), line: line), ending, T.must(css.byteslice(index...ending)).count("\n")]
+      [ImportRef.new(path: T.must(import_path), line: line), ending, T.must(css.byteslice(index, [ending - index, 0].max)).count("\n")]
     end
 
     sig { params(context: String, path: String, line: Integer, message: String).returns(T.noreturn) }

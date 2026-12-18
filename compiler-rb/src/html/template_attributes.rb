@@ -12,7 +12,7 @@ module Mochi
       @quote, @element_start, @tag = quote, element_start, tag
     end
     sig { params(html: String).returns(String) }
-    def value(html) = html.byteslice(@value_start...@value_end).to_s
+    def value(html) = html.byteslice(@value_start, [@value_end - @value_start, 0].max).to_s
   end
 
   class TemplateAttributes
@@ -39,7 +39,7 @@ module Mochi
         i += 1
         tag_start = i
         i += 1 while i < html.bytesize && NAME_BYTE.match?(T.must(html.getbyte(i)).chr)
-        tag = html.byteslice(tag_start...i).to_s
+        tag = html.byteslice(tag_start, [i - tag_start, 0].max).to_s
         while i < html.bytesize
           i += 1 while i < html.bytesize && html.getbyte(i) && T.must(html.getbyte(i)) <= 32
           break if i >= html.bytesize
@@ -53,7 +53,7 @@ module Mochi
           end
           start = i
           i += 1 while i < html.bytesize && NAME_BYTE.match?(T.must(html.getbyte(i)).chr)
-          name = html.byteslice(start...i).to_s
+          name = html.byteslice(start, [i - start, 0].max).to_s
           i += 1 while i < html.bytesize && html.getbyte(i) && T.must(html.getbyte(i)) <= 32
           unless html.getbyte(i) == 61
             next
@@ -87,7 +87,7 @@ module Mochi
           i += 2
         elsif text.getbyte(i) == 123
           ending = placeholder_end(text, i)
-          found << text.byteslice((i + 1)...(ending - 1)).to_s.strip
+          found << text.byteslice(i + 1, [ending - i - 2, 0].max).to_s.strip
           i = ending
         else
           i += 1
@@ -103,10 +103,10 @@ module Mochi
       scan(html).each do |attribute|
         replacement = replacements[attribute.start]
         next unless replacement
-        output << html.byteslice(cursor...attribute.start).to_s << replacement
+        output << html.byteslice(cursor, [attribute.start - cursor, 0].max).to_s << replacement
         cursor = attribute.finish
       end
-      output << html.byteslice(cursor..).to_s
+      output << html.byteslice(cursor, [html.bytesize - cursor, 0].max).to_s
     end
 
     sig { params(html: String, replacements: T::Hash[Integer, String]).returns(String) }
@@ -130,10 +130,10 @@ module Mochi
       output = +""
       cursor = 0
       edits.sort_by { |start, finish, _text| [start, finish] }.each do |start, finish, text|
-        output << html.byteslice(cursor...start).to_s << text
+        output << html.byteslice(cursor, [start - cursor, 0].max).to_s << text
         cursor = finish
       end
-      output << html.byteslice(cursor..).to_s
+      output << html.byteslice(cursor, [html.bytesize - cursor, 0].max).to_s
     end
 
     sig { params(html: String, start: Integer).returns(Integer) }
