@@ -2,7 +2,6 @@
 
 require "fileutils"
 require "json"
-require "rbconfig"
 require "securerandom"
 require "tmpdir"
 require "sorbet-runtime"
@@ -14,6 +13,13 @@ module Mochi
   class RubyTestRunner
     extend T::Sig
     STATIC_ASSET_EXTS = T.let(%w[.css .svg .png .jpg .jpeg .gif .ico .woff .woff2].freeze, T::Array[String])
+    HOMEBREW_RUBY = T.let("/opt/homebrew/opt/ruby/bin/ruby", String)
+
+    sig { params(environment: T::Hash[String, String], homebrew_ruby: String).void }
+    def initialize(environment: ENV.to_h, homebrew_ruby: HOMEBREW_RUBY)
+      @environment = T.let(environment, T::Hash[String, String])
+      @homebrew_ruby = T.let(homebrew_ruby, String)
+    end
 
     sig { params(project_path: String, browsers: String, test_file: T.nilable(String), coverage: T::Boolean, output: IO, error: IO).returns(Integer) }
     def run(project_path, browsers: "chromium,firefox,webkit", test_file: nil, coverage: true, output: $stdout, error: $stderr)
@@ -40,7 +46,13 @@ module Mochi
         error.puts("mochi test: no test/ directory in #{project_root}")
         return 2
       end
-      paths = InstallationPaths.new
+      ruby_executable = begin
+        resolve_ruby_executable
+      rescue StandardError => exception
+        error.puts("mochi test: #{exception.message}")
+        return 2
+      end
+      paths = InstallationPaths.new(environment: @environment)
       node_modules = begin
         dependencies = paths.required_test_dependencies!
         paths.validate_test_dependencies!(dependencies)
@@ -62,9 +74,9 @@ module Mochi
         File.write(runner_path, File.read(File.join(paths.development_root, "e2e/mochi_test_runner.cjs")))
         File.write(coverage_path, File.read(File.join(paths.development_root, "e2e/mochi_coverage.cjs")))
         recorder = File.read(File.join(paths.development_root, "runtime/test/mochi_test_recorder.rb"))
-        recorder_args = [RbConfig.ruby, "-e", recorder, test_dir, plan_path]
+        recorder_args = [ruby_executable, "-e", recorder, test_dir, plan_path]
         recorder_args << test_file if test_file
-        status = run_process(recorder_args, project_root, output, error)
+        status = run_process(recorder_args, project_root, output, error, recorder_environment)
         return status unless status.zero?
 
         Dir.chdir(workspace) do
@@ -89,6 +101,55 @@ module Mochi
 
     private
 
+    sig { returns(String) }
+    def resolve_ruby_executable
+      if @environment.key?("MOCHI_RUBY")
+        override = @environment.fetch("MOCHI_RUBY")
+        if override.strip.empty?
+          raise "MOCHI_RUBY is empty; set MOCHI_RUBY to an executable Ruby interpreter"
+        end
+        expanded = File.expand_path(override)
+        return expanded if executable_file?(expanded)
+
+        raise "MOCHI_RUBY points to invalid Ruby executable #{expanded}; set MOCHI_RUBY to an executable Ruby interpreter or unset it"
+      end
+
+      @environment.fetch("PATH", "").split(File::PATH_SEPARATOR).each do |directory|
+        next if directory.empty?
+
+        candidate = File.expand_path(File.join(directory, "ruby"))
+        return candidate if executable_file?(candidate)
+      end
+
+      return @homebrew_ruby if executable_file?(@homebrew_ruby)
+
+      raise "Ruby interpreter not found on PATH or at #{@homebrew_ruby}; install Ruby or set MOCHI_RUBY before running `mochi test`"
+    end
+
+    sig { params(path: String).returns(T::Boolean) }
+    def executable_file?(path)
+      File.file?(path) && File.executable?(path)
+    end
+
+    sig { returns(T::Hash[String, T.nilable(String)]) }
+    def recorder_environment
+      return {} unless @environment.key?("BUNDLER_SETUP") || @environment.key?("BUNDLE_BIN_PATH")
+
+      env = T.let({}, T::Hash[String, T.nilable(String)])
+      %w[BUNDLE_BIN_PATH BUNDLE_GEMFILE BUNDLE_LOCKFILE BUNDLER_SETUP BUNDLER_VERSION RUBYLIB RUBYOPT].each do |key|
+        orig_key = "BUNDLER_ORIG_#{key}"
+        if key.start_with?("BUNDLE")
+          env[key] = nil
+        elsif @environment.key?(orig_key)
+          orig_value = @environment.fetch(orig_key)
+          env[key] = orig_value == "BUNDLER_ENVIRONMENT_PRESERVER_INTENTIONALLY_NIL" ? nil : orig_value
+        else
+          env[key] = nil
+        end
+      end
+      env
+    end
+
     sig { params(project_root: String, stage_dir: String).void }
     def stage_project(project_root, stage_dir)
       %w[lib icons public].each do |name|
@@ -102,7 +163,7 @@ module Mochi
       end
     end
 
-    sig { params(arguments: T::Array[String], directory: String, output: IO, error: IO, environment: T::Hash[String, String]).returns(Integer) }
+    sig { params(arguments: T::Array[String], directory: String, output: IO, error: IO, environment: T::Hash[String, T.nilable(String)]).returns(Integer) }
     def run_process(arguments, directory, output, error, environment = {})
       pid = T.unsafe(Process).spawn(environment, *arguments, chdir: directory, out: output, err: error)
       _child, status = Process.wait2(pid)
