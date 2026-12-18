@@ -20,6 +20,7 @@ module Mochi
       @route_mappings = T.let({}, T::Hash[String, String])
       @inspector_host = T.let(nil, T.nilable(String))
       @inspector_host_resolved = T.let(false, T::Boolean)
+      @server = T.let(nil, T.nilable(TCPServer))
     end
 
     sig { params(config_path: String).void }
@@ -87,11 +88,11 @@ module Mochi
       end
       if (mapped = @route_mappings[uri_path])
         mapped_path = File.join(root_dir, mapped)
-        return [200, content_type(mapped_path), File.binread(mapped_path)] if File.exist?(mapped_path)
+        return [200, content_type(mapped_path), File.binread(mapped_path)] if File.file?(mapped_path)
       end
       if uri_path == "/"
         index = File.join(root_dir, "index.html")
-        return [200, content_type(index), File.binread(index)] if File.exist?(index)
+        return [200, content_type(index), File.binread(index)] if File.file?(index)
         return [200, "text/plain", "Mochi Dev Server is running."]
       end
       if uri_path == "/#{MANIFEST_FILE}"
@@ -115,26 +116,46 @@ module Mochi
     def start(root_dir, config_path, port = DEFAULT_PORT)
       load_config(config_path)
       server = TCPServer.new("0.0.0.0", port)
+      @server = server
       address = server.addr
       puts("Mochi Dev Server listening on http://#{address[3]}:#{address[1]} with root dir '#{root_dir}'")
+      $stdout.flush
       begin
         loop do
-          client = server.accept
-          Thread.new(client) do |connection|
-            begin
-              serve_connection(connection, root_dir)
-            rescue IOError, SystemCallError => exception
-              warn("Mochi dev server connection failed: #{exception.message}")
-            ensure
-              connection.close
+          client = T.let(nil, T.nilable(TCPSocket))
+          begin
+            client = server.accept
+            serve_connection(client, root_dir)
+          rescue IOError, SystemCallError => exception
+            break if server.closed?
+            warn("Mochi dev server connection failed: #{exception.message}")
+          ensure
+            if client
+              begin
+                client.close
+              rescue IOError, SystemCallError
+                nil
+              end
             end
           end
-        rescue IOError, SystemCallError => exception
-          warn("Mochi dev server connection failed: #{exception.message}")
         end
       ensure
-        server.close
+        begin
+          server.close unless server.closed?
+        rescue IOError, SystemCallError
+          nil
+        end
+        @server = nil if @server.equal?(server)
       end
+    end
+
+    sig { void }
+    def stop
+      server = @server
+      return unless server
+      server.close unless server.closed?
+    rescue IOError, SystemCallError
+      nil
     end
 
     private
@@ -143,30 +164,54 @@ module Mochi
     def inspector_host
       return @inspector_host if @inspector_host_resolved
       @inspector_host_resolved = true
-      @inspector_host = (@installation_paths || InstallationPaths.new).host_adapter(INSPECTOR_HOST_FILE)
+      @inspector_host = (@installation_paths || InstallationPaths.new).inspector_host
     rescue StandardError => exception
       puts("Warning: inspector host unavailable: #{exception.message}")
       @inspector_host = nil
     end
 
+    sig { params(client: TCPSocket).void }
+    def write_bad_request(client)
+      client.write("HTTP/1.1 400 Bad Request\r\nServer: mochi-dev-server\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    end
+
     sig { params(client: TCPSocket, root_dir: String).void }
     def serve_connection(client, root_dir)
-      request = client.gets&.chomp
-      return unless request
-      method, target, = request.split(" ", 3)
-      return unless method && target
-      while (header = client.gets) && header != "\r\n"
+      raw_request = client.gets
+      return unless raw_request
+
+      request = raw_request.chomp
+      if request.empty?
+        write_bad_request(client)
+        return
+      end
+
+      parts = request.split(" ", -1)
+      method = parts[0]
+      target = parts[1]
+      version = parts[2]
+      if parts.length != 3 || method.nil? || target.nil? || version.nil? ||
+          !/\A[A-Za-z]+\z/.match?(method) || target.empty? || target.include?("\0") ||
+          !/\AHTTP\/\d+\.\d+\z/.match?(version)
+        write_bad_request(client)
+        return
+      end
+
+      while (header = client.gets) && header != "\r\n" && header != "\n"
         next
       end
-      uri_path = URI.parse(target).path || "/"
+
+      parsed_path = URI.parse(target).path
+      uri_path = parsed_path.nil? || parsed_path.empty? ? "/" : parsed_path
       puts("#{method} '#{target}'")
+      $stdout.flush
       status, type, body = response(root_dir, method, uri_path)
       reason = status == 200 ? "OK" : status == 404 ? "Not Found" : "Internal Server Error"
       client.write("HTTP/1.1 #{status} #{reason}\r\n")
       client.write("Server: mochi-dev-server\r\nContent-Type: #{type}\r\nContent-Length: #{body.bytesize}\r\nConnection: close\r\n\r\n")
-      client.write(body)
+      client.write(body) unless body.empty?
     rescue URI::InvalidURIError
-      client.write("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+      write_bad_request(client)
     end
   end
 end
