@@ -359,7 +359,7 @@ module Mochi
         raise "Mochi setup: #{js_path} is empty; rebuild Mochi GVM" if runtime_js.empty?
         raise "Mochi setup: #{js_path} is not Mochi's GVM JavaScript runtime; rebuild with `task gvm:wasm`" unless runtime_js.include?("MochiModule")
       end
-      if loader_path && !/MANIFEST_SCHEMA_VERSION\s*=\s*#{Packaging::SCHEMA_VERSION}\b/.match?(File.read(loader_path))
+      if loader_path && !InstallationPaths.loader_supports_schema?(File.read(loader_path), Packaging::SCHEMA_VERSION)
         raise "Mochi setup: #{loader_path} does not support bundle schema #{Packaging::SCHEMA_VERSION}; update Mochi runtime resources"
       end
     rescue JSON::ParserError => error
@@ -477,12 +477,36 @@ module Mochi
       message = stderr.empty? ? stdout : stderr
       if source_path
         message = message.gsub(ruby_path, source_path)
-        escaped = Regexp.escape(source_path)
-        message = message.gsub(/#{escaped}:(\d+)/) do
-          "#{source_path}:#{Regexp.last_match(1).to_i + source_line_offset - 1}"
-        end
+        message = adjust_source_line_numbers(message, source_path, source_line_offset)
       end
       raise "mrbc exited with #{status.exitstatus}: #{message.strip}"
+    end
+
+    sig { params(message: String, source_path: String, line_offset: Integer).returns(String) }
+    def adjust_source_line_numbers(message, source_path, line_offset)
+      prefix = "#{source_path}:"
+      out = +""
+      cursor = 0
+      while (idx = message.index(prefix, cursor))
+        num_start = idx + prefix.length
+        num_end = num_start
+        while num_end < message.length
+          ch = message[num_end]
+          break unless ch && ch >= "0" && ch <= "9"
+          num_end += 1
+        end
+        if num_end > num_start
+          out << message[cursor...num_start].to_s
+          line_num = message[num_start...num_end].to_i + line_offset - 1
+          out << line_num.to_s
+          cursor = num_end
+        else
+          out << message[cursor...num_start].to_s
+          cursor = num_start
+        end
+      end
+      out << message[cursor..].to_s
+      out
     end
 
   end

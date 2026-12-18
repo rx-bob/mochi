@@ -46,9 +46,7 @@ module Mochi
           TemplateAttributes.scan(fragment.template).each do |attribute|
             names = props[attribute.tag.downcase]
             next unless names&.include?(attribute.name.downcase)
-            attribute.value(fragment.template).scan(EachRowCompiler::SENTINEL_PATTERN).each do |slot|
-              slots << T.must(T.cast(slot, T::Array[String]).first).to_i
-            end
+            slots.concat(EachRowCompiler.slots_in(attribute.value(fragment.template)))
           end
           fragment.bindings.each do |row_binding|
             if slots.include?(row_binding.slot) && row_binding.kind == "attr"

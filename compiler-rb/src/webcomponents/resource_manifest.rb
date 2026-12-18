@@ -128,26 +128,37 @@ module Mochi
 
     sig { params(path: String, text: String).void }
     def scan_explicit(path, text)
-      text.to_enum(:scan, EXPLICIT_ICON).each do
-        match = T.must(Regexp.last_match)
-        name = match[1] || match[2] || match[3]
-        next unless name && !@available.key?(name)
-        location = "#{path}:#{T.must(text[0...match.begin(0)]).count("\n") + 1}"
-        raise "Component icon MochiIcons.icon(#{name.inspect}) at #{location} requires an icons/ directory with #{name}.svg" unless @icon_dir && File.directory?(@icon_dir)
-        raise "Component icon MochiIcons.icon(#{name.inspect}) at #{location} has no build asset #{File.join(@icon_dir, "#{name}.svg")}"
+      cursor = 0
+      while (idx = text.index("MochiIcons.icon", cursor))
+        tail = text[idx..].to_s
+        if /\AMochiIcons\.icon\s*\(\s*(?:"([a-z0-9][a-z0-9-]*)"|'([a-z0-9][a-z0-9-]*)'|:([a-z_][a-z0-9_-]*))/ =~ tail
+          name = $1 || $2 || $3
+          if name && !@available.key?(name)
+            location = "#{path}:#{T.must(text[0...idx]).count("\n") + 1}"
+            raise "Component icon MochiIcons.icon(#{name.inspect}) at #{location} requires an icons/ directory with #{name}.svg" unless @icon_dir && File.directory?(@icon_dir)
+            raise "Component icon MochiIcons.icon(#{name.inspect}) at #{location} has no build asset #{File.join(@icon_dir, "#{name}.svg")}"
+          end
+        end
+        cursor = idx + 15
       end
     end
 
     sig { params(text: String).void }
     def scan_names(text)
       return if @available.empty?
-      text.to_enum(:scan, QUOTED_NAME).each { @requested.add(Regexp.last_match(1)) if @available.key?(Regexp.last_match(1)) }
+      text.scan(QUOTED_NAME) do |captures|
+        name = T.cast(captures, T::Array[String]).first
+        @requested.add(name) if name && @available.key?(name)
+      end
     end
 
     sig { params(text: String).void }
     def scan_html(text)
       return if @available.empty?
-      text.to_enum(:scan, HTML_ICON_ATTR).each { @requested.add(Regexp.last_match(1)) if @available.key?(Regexp.last_match(1)) }
+      text.scan(HTML_ICON_ATTR) do |captures|
+        name = T.cast(captures, T::Array[String]).first
+        @requested.add(name) if name && @available.key?(name)
+      end
     end
   end
 end

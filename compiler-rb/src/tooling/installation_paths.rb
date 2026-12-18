@@ -154,7 +154,7 @@ module Mochi
       runtime_js = File.read(js_path)
       raise setup_error("#{js_path} is empty; rebuild GVM with `task gvm:wasm`") if runtime_js.empty?
       raise setup_error("#{js_path} is not Mochi's GVM JavaScript runtime; rebuild with `task gvm:wasm`") unless runtime_js.include?("MochiModule")
-      raise setup_error("#{loader_path} does not support bundle schema #{MANIFEST_SCHEMA}; update Mochi runtime resources") unless /MANIFEST_SCHEMA_VERSION\s*=\s*#{MANIFEST_SCHEMA}\b/.match?(File.read(loader_path))
+      raise setup_error("#{loader_path} does not support bundle schema #{MANIFEST_SCHEMA}; update Mochi runtime resources") unless self.class.loader_supports_schema?(File.read(loader_path), MANIFEST_SCHEMA)
       validate_record_identity!([compiler_path, wasm_path, js_path])
     end
 
@@ -299,11 +299,21 @@ module Mochi
       identities.each do |path, key|
         expected = record_value(key)
         raise setup_error("installation record is missing #{key}; rerun `task install:update`") unless expected
-        unless /\A[0-9a-f]{64}\z/.match?(expected)
+        unless expected.bytesize == 64 && /\A[0-9a-f]+\z/.match?(expected)
           raise setup_error("installation record has invalid #{key}; rerun `task install:update`")
         end
         raise setup_error("#{key.sub('_sha256', '')} does not match installed runtime identity; update artifacts and run `task install:update`") unless Digest::SHA256.file(path).hexdigest == expected
       end
+    end
+
+    sig { params(loader_source: String, schema_version: Integer).returns(T::Boolean) }
+    def self.loader_supports_schema?(loader_source, schema_version)
+      expected = schema_version.to_s
+      found = T.let(false, T::Boolean)
+      loader_source.scan(/MANIFEST_SCHEMA_VERSION\s*=\s*([0-9]+)/) do |captures|
+        found = true if T.cast(captures, T::Array[String]).first == expected
+      end
+      found
     end
 
     sig { params(message: String).returns(String) }

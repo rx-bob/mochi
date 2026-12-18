@@ -290,7 +290,7 @@ module Mochi
           return "unexpected {end} in template" if depth.zero?
           depth -= 1
         elsif value == "else" || value.start_with?("elsif ")
-          return "unexpected {#{value.split(/[[:space:]]/, 2).first}} in template" if depth.zero?
+          return "unexpected {#{value.split(/\s/, 2).first}} in template" if depth.zero?
         elsif value == "with" || value.start_with?("with ")
           return "the {with} directive is not supported; move the lookup into a Ruby helper method and call that method in the template"
         elsif value.start_with?("each ", "if ", "unless ")

@@ -18,7 +18,6 @@ module Mochi
     extend T::Sig
     SENTINEL_START = "\uE002"
     SENTINEL_END = "\uE003"
-    SENTINEL_PATTERN = /\uE002([0-9]+)\uE003/
 
     sig { params(block: EachBlock, parser: TemplateExpressionParser, context: EachRowDomContext, ids: EachRowIds).returns(EachRowTemplate) }
     def self.compile(block, parser, context = EachRowDomContext.new, ids = EachRowIds.new(block.id + 1))
@@ -75,8 +74,8 @@ module Mochi
       conditional_attribute_result = AttributeConditionalExtractor.process(hash_result.html, parser)
       scope_arguments = scope.flat_map { |entry| [entry.item_name, entry.index_name] }.join(", ")
       template = conditional_attribute_result.html
-        .gsub(/\{__mochi_attr_cond_(\d+)\}/) { "{__mochi_each_#{fragment_id}_attr_cond_#{Regexp.last_match(1)}(#{scope_arguments})}" }
-        .gsub(/\{__mochi_attr_hash_(\d+)\}/) { "{__mochi_each_#{fragment_id}_attr_hash_#{Regexp.last_match(1)}(#{scope_arguments})}" }
+        .gsub(/\{__mochi_attr_cond_(\d+)\}/) { "{__mochi_each_#{fragment_id}_attr_cond_#{$1}(#{scope_arguments})}" }
+        .gsub(/\{__mochi_attr_hash_(\d+)\}/) { "{__mochi_each_#{fragment_id}_attr_hash_#{$1}(#{scope_arguments})}" }
       template = TemplateExpressionParser.escape_literal_braces(template)
       conditional_result = ConditionalProcessor.process(template)
       conditional_blocks = conditional_result.conditionals.reject do |block|
@@ -85,7 +84,7 @@ module Mochi
       condition_ids = {}
       conditional_blocks.each { |block| condition_ids[block.id] = ids.take }
       compiled_template = conditional_result.html.gsub(/<!--if-anchor-(\d+)-->/) do
-        "<!--mochi-cond-#{condition_ids[Regexp.last_match(1).to_i]}-->"
+        "<!--mochi-cond-#{condition_ids[$1.to_i]}-->"
       end
 
       each_result = EachProcessor.process(compiled_template, ids.next_id)
@@ -254,10 +253,16 @@ module Mochi
     def self.root_tags(template)
       tags = []
       depth = 0
-      template.scan(/<\/?([a-zA-Z][a-zA-Z0-9:-]*)\b[^>]*>/m) do
-        match = T.must(Regexp.last_match)
-        token = T.must(match[0])
-        name = T.must(match[1]).downcase
+      template.scan(/<\/?[a-zA-Z][a-zA-Z0-9:-]*\b[^>]*>/) do |matched|
+        token = T.cast(matched, String)
+        name_start = token.start_with?("</") ? 2 : 1
+        name_end = name_start
+        while name_end < token.length
+          ch = token[name_end]
+          break unless ch && ((ch >= "A" && ch <= "Z") || (ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9") || ch == ":" || ch == "-")
+          name_end += 1
+        end
+        name = T.must(token[name_start...name_end]).downcase
         if token.start_with?("</")
           depth -= 1 if depth.positive?
         else
@@ -366,7 +371,22 @@ module Mochi
 
     sig { params(text: String).returns(T::Array[Integer]) }
     def self.slots_in(text)
-      text.scan(SENTINEL_PATTERN).flatten.map(&:to_i)
+      slots = T.let([], T::Array[Integer])
+      cursor = 0
+      while (start_idx = text.index(SENTINEL_START, cursor))
+        num_start = start_idx + SENTINEL_START.length
+        end_idx = text.index(SENTINEL_END, num_start)
+        break unless end_idx
+
+        raw = text[num_start...end_idx].to_s
+        if !raw.empty? && /\A[0-9]+\z/.match?(raw)
+          slots << raw.to_i
+          cursor = end_idx + SENTINEL_END.length
+        else
+          cursor = num_start
+        end
+      end
+      slots
     end
   end
 end

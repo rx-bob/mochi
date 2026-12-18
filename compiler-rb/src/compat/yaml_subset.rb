@@ -146,7 +146,7 @@ module YamlSubset
       @path = T.let(path, String)
       raise Error.new(path, "invalid YAML: invalid UTF-8 encoding", 1, 1) unless content.valid_encoding?
 
-      normalized = content.sub(/\A\uFEFF/, "").gsub("\r\n", "\n").gsub("\r", "\n")
+      normalized = content.delete_prefix("\uFEFF").gsub("\r\n", "\n").gsub("\r", "\n")
       @chars = T.let(normalized.chars, T::Array[String])
       @pos = T.let(0, Integer)
       @line = T.let(1, Integer)

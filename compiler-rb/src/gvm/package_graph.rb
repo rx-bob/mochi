@@ -175,9 +175,8 @@ module Mochi
           html = paths.select { |path| File.file?(path) }.map { |path| File.read(path) }
           unless html.empty?
             roots = components.select do |component|
-              tag = Regexp.escape(component.manifest.tag_name)
-              pattern = /<\s*#{tag}(?:[\s\/>])/i
-              html.any? { |source| pattern.match?(source) }
+              tag_name = component.manifest.tag_name
+              html.any? { |source| html_contains_tag?(source, tag_name) }
             end
             selected = roots unless roots.empty?
           end
@@ -272,6 +271,28 @@ module Mochi
         definition = CAPABILITY_DEFINITIONS.find { |item| item.name == name }
         return unless definition
         @capabilities[name] = Capability.new(name: definition.name, version: definition.version, host: definition.host, operations: definition.operations, packages: [], limit_keys: definition.limit_keys)
+      end
+
+      sig { params(source: String, tag_name: String).returns(T::Boolean) }
+      def html_contains_tag?(source, tag_name)
+        lower_source = source.downcase
+        lower_tag = tag_name.downcase
+        tag_len = lower_tag.length
+        cursor = 0
+        while (idx = lower_source.index("<", cursor))
+          pos = idx + 1
+          while pos < lower_source.length
+            ch = lower_source[pos]
+            break unless ch == " " || ch == "\t" || ch == "\n" || ch == "\r" || ch == "\f" || ch == "\v"
+            pos += 1
+          end
+          if lower_source[pos, tag_len] == lower_tag
+            after = lower_source[pos + tag_len]
+            return true if after == " " || after == "\t" || after == "\n" || after == "\r" || after == "\f" || after == "\v" || after == "/" || after == ">"
+          end
+          cursor = idx + 1
+        end
+        false
       end
 
       sig { params(node: PackageNode, import: TreeSitter::ImportCall, roots: T::Array[String]).returns(T.nilable(String)) }
