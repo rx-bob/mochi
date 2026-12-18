@@ -2,7 +2,7 @@
 
 require "sorbet-runtime"
 require "json"
-require "nokolexbor"
+require_relative "html_dom"
 require_relative "each_processor"
 require_relative "each_row_template"
 require_relative "attribute_conditional_extractor"
@@ -202,7 +202,7 @@ module Mochi
     def self.classify_slots(template, context)
       result = {}
       wrapped = wrap_in_context(template, context)
-      body = Nokolexbor.parse(wrapped).css("body").first
+      body = HtmlDom.parse(wrapped).css("body").first
       walk_classify(body, result) if body
       result
     end
@@ -272,18 +272,18 @@ module Mochi
     def self.context_for_marker(template, marker, context, parser = TemplateExpressionParser.new)
       safe = parser.html_safe(template)
       marker_tag = "mochi-template-#{marker}"
-      body = Nokolexbor.parse(wrap_in_context(safe, context)).css("body").first
+      body = HtmlDom.parse(wrap_in_context(safe, context)).css("body").first
       anchor = find_marker(body, marker, marker_tag) if body
       unless anchor
         safe = safe.gsub("<!--#{marker}-->", "<#{marker_tag}></#{marker_tag}>")
-        body = Nokolexbor.parse(wrap_in_context(safe, context)).css("body").first
+        body = HtmlDom.parse(wrap_in_context(safe, context)).css("body").first
         anchor = find_marker(body, marker, marker_tag) if body
       end
       parent = anchor&.parent
       return context unless parent
       namespace = context.namespace
       ancestors = []
-      node = parent
+      node = T.let(parent, T.nilable(HtmlDom::Node))
       while node
         ancestors << node
         node = node.parent
@@ -295,10 +295,10 @@ module Mochi
       EachRowDomContext.new(tag: parent.name, namespace: namespace)
     end
 
-    sig { params(node: T.untyped, marker: String, marker_tag: String).returns(T.untyped) }
+    sig { params(node: HtmlDom::Node, marker: String, marker_tag: String).returns(T.nilable(HtmlDom::Node)) }
     def self.find_marker(node, marker, marker_tag)
       return node if node.name == marker_tag
-      return node if node.name == "#comment" && node.to_html.delete_prefix("<!--").delete_suffix("-->") == marker
+      return node if node.comment? && node.text == marker
       node.children.each do |child|
         found = find_marker(child, marker, marker_tag)
         return found if found
@@ -306,9 +306,9 @@ module Mochi
       nil
     end
 
-    sig { params(node: T.untyped, marker: String).returns(T.untyped) }
+    sig { params(node: HtmlDom::Node, marker: String).returns(T.nilable(HtmlDom::Node)) }
     def self.find_comment(node, marker)
-      return node if node.name == "#comment" && node.to_html.delete_prefix("<!--").delete_suffix("-->") == marker
+      return node if node.comment? && node.text == marker
       node.children.each do |child|
         found = find_comment(child, marker)
         return found if found
@@ -324,14 +324,14 @@ module Mochi
       changed ? root.inner_html : template
     end
 
-    sig { params(template: String, context: EachRowDomContext).returns(T.untyped) }
+    sig { params(template: String, context: EachRowDomContext).returns(T.nilable(HtmlDom::Node)) }
     def self.fragment_root(template, context)
-      body = Nokolexbor.parse(wrap_in_context(template, context)).css("body").first
+      body = HtmlDom.parse(wrap_in_context(template, context)).css("body").first
       return body if context.tag == "body"
       body&.css(context.tag)&.first
     end
 
-    sig { params(node: T.untyped, namespace: String).returns(T::Boolean) }
+    sig { params(node: HtmlDom::Node, namespace: String).returns(T::Boolean) }
     def self.defer_svg_attributes(node, namespace)
       tag = node.name.downcase
       namespace = "svg" if tag == "svg"
@@ -351,7 +351,7 @@ module Mochi
     end
 
 
-    sig { params(node: T.untyped, result: T::Hash[Integer, [String, T.nilable(String)]]).void }
+    sig { params(node: HtmlDom::Node, result: T::Hash[Integer, [String, T.nilable(String)]]).void }
     def self.walk_classify(node, result)
       if node.name == "#text"
         slots_in(node.text).each { |slot| result[slot] = ["text", nil] }

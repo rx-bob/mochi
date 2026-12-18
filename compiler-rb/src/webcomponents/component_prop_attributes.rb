@@ -1,7 +1,7 @@
 # typed: strict
 
 require "sorbet-runtime"
-require "nokolexbor"
+require_relative "../html/html_dom"
 require_relative "../html/each_row_compiler"
 require_relative "../html/template_attributes"
 require_relative "../html/html_attributes"

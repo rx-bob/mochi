@@ -1,7 +1,7 @@
 # typed: strict
 
 require "sorbet-runtime"
-require "nokolexbor"
+require_relative "html_dom"
 require_relative "each_row_template"
 require_relative "dom_attributes"
 
@@ -44,6 +44,7 @@ module Mochi
       sig { params(html: String, context: Mochi::EachRowDomContext).returns(Result) }
       def self.extract(html, context = Mochi::EachRowDomContext.new)
         body = Mochi::EachRowCompiler.fragment_root(html, context)
+        return Result.new(html, []) unless body
         bindings = T.let([], T::Array[PathBinding])
         body.children.each_with_index do |child, index|
           walk(child, [index], bindings)
@@ -52,7 +53,7 @@ module Mochi
         Result.new(final_html, bindings)
       end
 
-      sig { params(node: Nokolexbor::Node, current_path: T::Array[Integer], bindings: T::Array[PathBinding]).void }
+      sig { params(node: Mochi::HtmlDom::Node, current_path: T::Array[Integer], bindings: T::Array[PathBinding]).void }
       def self.walk(node, current_path, bindings)
         if node.text?
           text = node.text

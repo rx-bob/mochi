@@ -1,21 +1,21 @@
 # typed: strict
 
 require "sorbet-runtime"
-require "nokolexbor"
+require_relative "html_dom"
 
 module Mochi
-  # Reads DOM attributes by their qualified names. Nokolexbor preserves SVG
+  # Reads DOM attributes by their qualified names. Mochi::HtmlDom preserves SVG
   # casing (for example `viewBox` and `markerWidth`) in its attribute map.
   module DomAttributes
     extend T::Sig
 
-    sig { params(node: Nokolexbor::Node).returns(T::Hash[String, String]) }
+    sig { params(node: Mochi::HtmlDom::Node).returns(T::Hash[String, String]) }
     def self.read(node)
       result = T.let({}, T::Hash[String, String])
-      return result if T.unsafe(node).name.start_with?("_")
+      return result unless node.element?
 
       node.attributes.each do |name, attribute|
-        result[name] = attribute.value.to_s
+        result[name] = attribute.value
       end
       result
     end

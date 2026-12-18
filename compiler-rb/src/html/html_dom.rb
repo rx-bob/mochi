@@ -3,9 +3,9 @@
 require "sorbet-runtime"
 
 module Mochi
-  # Minimal, pure-Ruby, case-preserving HTML/SVG DOM parser and serializer.
-  # Replaces nokolexbor with a single-pass byte scanner (no backtracking regexes)
-  # suitable for CRuby and Spinel AOT compilation.
+  # Minimal, pure-Ruby, case-preserving HTML/SVG DOM parser and serializer
+  # using a single-pass byte scanner (no backtracking regexes) suitable for
+  # CRuby and Spinel AOT compilation.
   module HtmlDom
     extend T::Sig
 
