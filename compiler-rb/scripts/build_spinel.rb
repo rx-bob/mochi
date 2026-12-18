@@ -1,6 +1,30 @@
 # typed: false
 # frozen_string_literal: true
 
+# Stages a Sorbet-stripped copy of compiler-rb/src/ (plus spinel/ C bridges and
+# spinel_main.rb) and optionally invokes `spin build`.
+#
+# Gem-free CRuby 4 dry-run gate (no bundler, no sorbet-runtime):
+#   /opt/homebrew/opt/ruby/bin/ruby compiler-rb/scripts/build_spinel.rb \
+#     --stage-only --stage-dir /tmp/mochi-e1s3-stage
+#
+#   BUNDLE_GEMFILE=/nonexistent /opt/homebrew/opt/ruby/bin/ruby --disable-gems \
+#     /tmp/mochi-e1s3-stage/spinel_main.rb --version
+#
+#   BUNDLE_GEMFILE=/nonexistent /opt/homebrew/opt/ruby/bin/ruby --disable-gems \
+#     /tmp/mochi-e1s3-stage/spinel_main.rb lint -i compiler/motestproj
+#
+#   BUNDLE_GEMFILE=/nonexistent \
+#     MRBC=/path/to/mrbc \
+#     MOCHI_GVM_DIR=/path/to/mochi-gvm \
+#     MOCHI_COMPILER=/path/to/compiler/mochi \
+#     /opt/homebrew/opt/ruby/bin/ruby --disable-gems \
+#     /tmp/mochi-e1s3-stage/spinel_main.rb -i compiler/motestproj -o /tmp/mochi-stripped-out
+#
+#   BUNDLE_GEMFILE=/nonexistent /opt/homebrew/opt/ruby/bin/ruby --disable-gems \
+#     -I/tmp/mochi-e1s3-stage/src/compat -I/tmp/mochi-e1s3-stage/src \
+#     -rmochi -e 'puts Mochi::VERSION'
+
 require "fileutils"
 require "optparse"
 require "tmpdir"

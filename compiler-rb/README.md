@@ -19,3 +19,34 @@ The Ruby build path emits the GVM manifest, component descriptors, Ruby
 bytecode, runtime resources, and project assets. Non-default VM capacity
 profiles are built from an isolated GVM source copy. The `lint`, `test`, and
 `dev` commands follow the same CLI contracts as the Crystal compiler.
+
+## Spinel staging & gem-free dry run
+
+Stage a Sorbet-stripped tree (leaving `src/` untouched for `bin/srb tc`):
+
+```sh
+/opt/homebrew/opt/ruby/bin/ruby compiler-rb/scripts/build_spinel.rb \
+  --stage-only --stage-dir /tmp/mochi-e1s3-stage
+```
+
+Verify the staged tree runs on CRuby 4 with `--disable-gems` and no Bundler or
+`sorbet-runtime`:
+
+```sh
+BUNDLE_GEMFILE=/nonexistent /opt/homebrew/opt/ruby/bin/ruby --disable-gems \
+  /tmp/mochi-e1s3-stage/spinel_main.rb --version
+
+BUNDLE_GEMFILE=/nonexistent /opt/homebrew/opt/ruby/bin/ruby --disable-gems \
+  /tmp/mochi-e1s3-stage/spinel_main.rb lint -i compiler/motestproj
+
+BUNDLE_GEMFILE=/nonexistent \
+  MRBC=/path/to/mrbc \
+  MOCHI_GVM_DIR=/path/to/mochi-gvm \
+  MOCHI_COMPILER=/path/to/compiler/mochi \
+  /opt/homebrew/opt/ruby/bin/ruby --disable-gems \
+  /tmp/mochi-e1s3-stage/spinel_main.rb -i compiler/motestproj -o /tmp/mochi-stripped-out
+
+BUNDLE_GEMFILE=/nonexistent /opt/homebrew/opt/ruby/bin/ruby --disable-gems \
+  -I/tmp/mochi-e1s3-stage/src/compat -I/tmp/mochi-e1s3-stage/src \
+  -rmochi -e 'puts Mochi::VERSION'
+```
