@@ -22,8 +22,8 @@ Mochi is under active development; APIs and supported Ruby features are evolving
 
 ## Getting Started
 
-The current setup uses a source checkout. You need Crystal, Task, Ruby, Node.js,
-the [external libraries](docs/BUILD_INSTRUCTIONS_EXT_LIBS.md), and compatible
+The current setup uses a source checkout. You need Ruby (4.0+ with Prism),
+[Spinel](https://github.com/matz/spinel), Task, Node.js, and compatible
 GVM runtime and `mrbc` artifacts. See the [build and installation guide](AGENTS.md#building-mochi-from-source)
 for details.
 

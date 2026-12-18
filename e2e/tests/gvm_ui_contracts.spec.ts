@@ -11,7 +11,7 @@ const compiler = path.join(repoRoot, "compiler/mochi");
 const fixture = path.join(__dirname, "../fixtures/ui_contracts");
 
 test("downloads stay optional, preserve binary bytes, and retain accepted URLs through disposal @ui-inspector", async ({ page }) => {
-  await withCompiledProject(path.join(repoRoot, "compiler/spec/fixtures/payload/minimal"), async (_url, bundle) => {
+  await withCompiledProject(path.join(repoRoot, "compiler/test/fixtures/payload/minimal"), async (_url, bundle) => {
     const manifest = JSON.parse(fs.readFileSync(path.join(bundle, "mochi-manifest.json"), "utf8"));
     expect(manifest.capabilities?.download).toBeUndefined();
     expect(fs.existsSync(path.join(bundle, "mochi-download.js"))).toBe(false);
@@ -107,7 +107,7 @@ test("Ruby timestamp conversions and error recovery @ui-inspector", async ({ bro
 });
 
 test("clock and formatting stay optional; fixed wall clock uses seconds @ui-inspector", async ({ page }) => {
-  await withCompiledProject(path.join(repoRoot, "compiler/spec/fixtures/payload/minimal"), async (_url, bundle) => {
+  await withCompiledProject(path.join(repoRoot, "compiler/test/fixtures/payload/minimal"), async (_url, bundle) => {
     const manifest = JSON.parse(fs.readFileSync(path.join(bundle, "mochi-manifest.json"), "utf8"));
     for (const capability of ["time", "formatting"]) expect(manifest.capabilities?.[capability]).toBeUndefined();
     for (const file of ["mochi-time.js", "mochi-format.js"]) expect(fs.existsSync(path.join(bundle, file))).toBe(false);
@@ -155,7 +155,7 @@ test("JSON errors recover through ordinary Ruby calls @ui-inspector", async ({ b
 });
 
 test("JSON stays optional and failures retain source locations @ui-inspector", async ({ page }) => {
-  await withCompiledProject(path.join(repoRoot, "compiler/spec/fixtures/payload/minimal"), async (_url, bundle) => {
+  await withCompiledProject(path.join(repoRoot, "compiler/test/fixtures/payload/minimal"), async (_url, bundle) => {
     const manifest = JSON.parse(fs.readFileSync(path.join(bundle, "mochi-manifest.json"), "utf8"));
     expect(Object.keys(manifest.packages).some(key => key.includes("builtin_json"))).toBe(false);
     expect(fs.existsSync(path.join(bundle, "mochi-json.js"))).toBe(false);
@@ -237,7 +237,7 @@ test("active form shortcut scope suppresses graph actions and restores focus @ui
 });
 
 test("shortcuts stay optional and remounts retain one owned action @ui-graph @ui-form", async ({ page }) => {
-  await withCompiledProject(path.join(repoRoot, "compiler/spec/fixtures/payload/minimal"), async (_url, bundle) => {
+  await withCompiledProject(path.join(repoRoot, "compiler/test/fixtures/payload/minimal"), async (_url, bundle) => {
     expect(fs.existsSync(path.join(bundle, "mochi-shortcuts.js"))).toBe(false);
     const manifest = JSON.parse(fs.readFileSync(path.join(bundle, "mochi-manifest.json"), "utf8"));
     expect(manifest.capabilities?.shortcuts).toBeUndefined();
@@ -451,7 +451,7 @@ test("optional layout fits real resized graph bounds and stops observation @ui-g
 });
 
 test("layout package is absent when unused and adapter loads only for graph mount @ui-graph", async ({ page }) => {
-  await withCompiledProject(path.join(repoRoot, "compiler/spec/fixtures/payload/minimal"), async (_url, bundle) => {
+  await withCompiledProject(path.join(repoRoot, "compiler/test/fixtures/payload/minimal"), async (_url, bundle) => {
     expect(fs.existsSync(path.join(bundle, "mochi-layout.js"))).toBe(false);
     const manifest = JSON.parse(fs.readFileSync(path.join(bundle, "mochi-manifest.json"), "utf8"));
     expect(manifest.capabilities?.layout).toBeUndefined();

@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+
+script_dir=${0%/*}
+if [ "$script_dir" = "$0" ]; then
+  script_dir=.
+fi
+repo_root=$(CDPATH= cd -- "$script_dir/../.." && pwd)
+homebrew_ruby=/opt/homebrew/opt/ruby/bin/ruby
+
+if [ -x "$homebrew_ruby" ]; then
+  BUNDLE_GEMFILE="$repo_root/compiler/Gemfile" exec "$homebrew_ruby" -rbundler/setup -I"$repo_root/compiler/src" -rmochi -e 'exit Mochi::CLI.run(ARGV)' -- "$@"
+fi
+
+BUNDLE_GEMFILE="$repo_root/compiler/Gemfile" exec ruby -rbundler/setup -I"$repo_root/compiler/src" -rmochi -e 'exit Mochi::CLI.run(ARGV)' -- "$@"
