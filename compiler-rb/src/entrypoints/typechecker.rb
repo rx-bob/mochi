@@ -18,24 +18,8 @@ module Mochi
           error.puts("Error: Cannot run typechecks, no ruby files found")
           return 1
         end
-      bundle_environment = T.let({
-        "BUNDLE_GEMFILE" => nil,
-        "BUNDLE_LOCKFILE" => nil,
-        "BUNDLE_BIN_PATH" => nil,
-        "BUNDLER_SETUP" => nil,
-        "BUNDLER_VERSION" => nil,
-        "RUBYOPT" => nil,
-        "RUBYLIB" => nil,
-        "GEM_HOME" => nil,
-        "GEM_PATH" => nil
-      }, T::Hash[String, T.nilable(String)])
-      pid = Process.spawn(bundle_environment, "bundle", "install", chdir: builder.ruby_src_dir,
-        out: File::NULL, err: File::NULL)
-      _, status = Process.wait2(pid)
-      process_status = T.must(status)
-      raise "bundle install failed with exit code #{process_status.exitstatus || 1}" unless process_status.success?
 
-        ProjectTypechecker.new(builder.ruby_src_dir).typecheck ? 0 : 1
+        ProjectTypechecker.new(builder.ruby_src_dir).typecheck(output: output, error: error) ? 0 : 1
       ensure
         builder.cleanup
       end

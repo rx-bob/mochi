@@ -16,15 +16,23 @@ module Mochi
     sig { params(environment: T::Hash[String, String], development_root: T.nilable(String)).void }
     def initialize(environment: ENV.to_h, development_root: nil)
       @environment = T.let(environment, T::Hash[String, String])
-      @development_root = T.let(File.expand_path(development_root || File.expand_path("../../..", __dir__)), String)
       @record_path = T.let(nil, T.nilable(String))
       @record = T.let(nil, T.nilable(T::Hash[String, T.untyped]))
       @record_path = @environment["MOCHI_INSTALL_RECORD"]
       @record = read_record(@record_path)
+      @development_root = T.let(resolve_development_root(development_root), String)
     end
 
     sig { returns(String) }
     attr_reader :development_root
+
+    sig { returns(T.nilable(String)) }
+    def checkout_root
+      if (recorded = record_value("checkout_root"))
+        return validate_path(recorded, "installation record 'checkout_root'", false, true, relative_to_record: true)
+      end
+      nil
+    end
 
     sig { returns(T.nilable(String)) }
     def gvm_root
@@ -318,5 +326,47 @@ module Mochi
 
     sig { params(message: String).returns(String) }
     def setup_error(message) = "Mochi setup: #{message}"
+
+    sig { params(explicit_root: T.nilable(String)).returns(String) }
+    def resolve_development_root(explicit_root)
+      return File.expand_path(explicit_root) if explicit_root
+
+      dir_candidate = __dir__ ? File.expand_path("../../..", __dir__) : nil
+      return dir_candidate if dir_candidate && checkout_directory?(dir_candidate)
+
+      if @record && (recorded = record_value("checkout_root"))
+        expanded = expand_record_path(recorded)
+        return expanded if File.directory?(expanded)
+      end
+
+      unless $PROGRAM_NAME.empty? || $PROGRAM_NAME == "-e"
+        found = find_checkout_ancestor(File.dirname(File.expand_path($PROGRAM_NAME)))
+        return found if found
+      end
+
+      found = find_checkout_ancestor(Dir.pwd)
+      return found if found
+
+      dir_candidate || File.expand_path(".")
+    end
+
+    sig { params(start_dir: String).returns(T.nilable(String)) }
+    def find_checkout_ancestor(start_dir)
+      cursor = File.expand_path(start_dir)
+      loop do
+        return cursor if checkout_directory?(cursor)
+
+        parent = File.dirname(cursor)
+        return nil if parent == cursor
+
+        cursor = parent
+      end
+    end
+
+    sig { params(dir: String).returns(T::Boolean) }
+    def checkout_directory?(dir)
+      File.file?(File.join(dir, "runtime", "mochi-loader.js")) &&
+        File.directory?(File.join(dir, "compiler-rb"))
+    end
   end
 end

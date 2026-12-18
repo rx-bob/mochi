@@ -145,7 +145,7 @@ module Mochi
       is_dev_server = T.let(false, T::Boolean)
       is_standalone_typecheck = T.let(false, T::Boolean)
       parser_arguments = T.let([], T::Array[String])
-      value_options = T.let(%w[-i --input_dir -o --output_dir --capacity-config --root --config --browsers --test-file], T::Array[String])
+      value_options = T.let(%w[--initialize -i --input_dir -o --output_dir --capacity-config --root --config --browsers --test-file], T::Array[String])
       skip_next = T.let(false, T::Boolean)
       arguments.each do |argument|
         if skip_next

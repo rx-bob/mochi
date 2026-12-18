@@ -6,7 +6,6 @@ require "json"
 require "open3"
 require "securerandom"
 require "sorbet-runtime"
-require "time"
 require_relative "capacity_config"
 
 module Mochi
