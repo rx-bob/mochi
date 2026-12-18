@@ -36,7 +36,7 @@ module Mochi
       extend T::Sig
       sig { returns(String) }; attr_reader :qualified_name
       sig { returns(T::Array[[ProjectUnit, TreeSitter::ClassDecl]]) }; attr_reader :declarations
-      sig { returns(T::Hash[String, [ProjectUnit, TreeSitter::Node]]) }; attr_reader :methods
+      sig { returns(T::Hash[String, [ProjectUnit, TreeSitter::Node]]) }; attr_reader :method_nodes
       sig { returns(T::Set[String]) }; attr_reader :readers, :method_names
       sig { returns(T::Array[TreeSitter::PropDeclaration]) }; attr_reader :props
       sig { returns(T::Array[TreeSitter::EventDeclaration]) }; attr_reader :events
@@ -50,7 +50,7 @@ module Mochi
       def initialize(qualified_name)
         @qualified_name = T.let(qualified_name, String)
         @declarations = T.let([], T::Array[[ProjectUnit, TreeSitter::ClassDecl]])
-        @methods = T.let({}, T::Hash[String, [ProjectUnit, TreeSitter::Node]])
+        @method_nodes = T.let({}, T::Hash[String, [ProjectUnit, TreeSitter::Node]])
         @readers = T.let(Set.new, T::Set[String])
         @method_names = T.let(Set.new, T::Set[String])
         @props = T.let([], T::Array[TreeSitter::PropDeclaration])
@@ -82,7 +82,7 @@ module Mochi
             next if child.type == "singleton_method"
             name_node = child.child_by_field_name("name")
             next unless name_node
-            @methods[name_node.text] = [unit, child]
+            @method_nodes[name_node.text] = [unit, child]
             @method_names << name_node.text
           elsif %w[call command].include?(child.type)
             add_mixin(child)
@@ -222,9 +222,9 @@ module Mochi
 
       sig { params(info: ProjectClass, name: String).returns(T.nilable(TreeSitter::Node)) }
       def method_definition(info, name)
-        return info.methods[name]&.last if info.methods.key?(name)
+        return info.method_nodes[name]&.last if info.method_nodes.key?(name)
         ancestors(info).each do |ancestor|
-          return ancestor.methods[name]&.last if ancestor.methods.key?(name)
+          return ancestor.method_nodes[name]&.last if ancestor.method_nodes.key?(name)
         end
         nil
       end

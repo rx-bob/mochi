@@ -71,11 +71,12 @@ module Mochi
                   :helper_chi, :source_file, :source_line, :method_lines, :props, :emits,
                   :style_resources, :capabilities, :package_id, :dependencies, :formatting,
                   :attribute_conditionals, :attribute_hashes
-    sig { params(tag_name: String, class_name: String, chi_file: String, html_template: String, css: String, bindings: T::Array[BindingDescriptor], events: T::Array[EventDescriptor], helper_chi: T.nilable(String), source_file: T.nilable(String), source_line: Integer, method_lines: T::Hash[String, Integer], props: T::Array[PropDescriptor], emits: T::Array[ComponentEventDescriptor], style_resources: T::Array[PackageResource], capabilities: T::Array[String], package_id: T.nilable(String), dependencies: T::Array[String], formatting: T::Boolean, attribute_conditionals: T::Array[T.untyped], attribute_hashes: T::Array[T.untyped]).void }
-    def initialize(tag_name:, class_name:, chi_file:, html_template:, css:, bindings:, events: [], helper_chi: nil, source_file: nil, source_line: 0, method_lines: {}, props: [], emits: [], style_resources: [], capabilities: [], package_id: nil, dependencies: [], formatting: false, attribute_conditionals: [], attribute_hashes: [])
+    sig { params(tag_name: String, class_name: String, chi_file: String, html_template: String, css: String, bindings: T::Array[BindingDescriptor], events: T::Array[EventDescriptor], helper_chi: T.nilable(String), source_file: T.nilable(String), source_line: Integer, method_lines: T.nilable(T::Hash[String, Integer]), props: T::Array[PropDescriptor], emits: T::Array[ComponentEventDescriptor], style_resources: T::Array[PackageResource], capabilities: T::Array[String], package_id: T.nilable(String), dependencies: T::Array[String], formatting: T::Boolean, attribute_conditionals: T::Array[T.untyped], attribute_hashes: T::Array[T.untyped]).void }
+    def initialize(tag_name:, class_name:, chi_file:, html_template:, css:, bindings:, events: [], helper_chi: nil, source_file: nil, source_line: 0, method_lines: nil, props: [], emits: [], style_resources: [], capabilities: [], package_id: nil, dependencies: [], formatting: false, attribute_conditionals: [], attribute_hashes: [])
       @tag_name, @class_name, @chi_file, @html_template, @css, @bindings = tag_name, class_name, chi_file, html_template, css, bindings
       @events, @helper_chi, @source_file, @source_line = events, helper_chi, source_file, source_line
-      @method_lines, @props, @emits, @style_resources = method_lines, props, emits, style_resources
+      @method_lines = T.let(method_lines || {}, T::Hash[String, Integer])
+      @props, @emits, @style_resources = props, emits, style_resources
       @capabilities, @package_id, @dependencies, @formatting = capabilities, package_id, dependencies, formatting
       @attribute_conditionals, @attribute_hashes = attribute_conditionals, attribute_hashes
     end

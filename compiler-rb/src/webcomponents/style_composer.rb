@@ -62,7 +62,8 @@ module Mochi
 
     sig { params(css: String, path: String, context: String).returns([String, T::Array[T.untyped]]) }
     def scan(css, path, context)
-      imports, local = [], +""
+      imports = []
+      local = +""
       segment = T.let(0, Integer)
       i = T.let(0, Integer)
       line = T.let(1, Integer)

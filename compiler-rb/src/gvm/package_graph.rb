@@ -55,8 +55,11 @@ module Mochi
     class PackageGraph
       extend T::Sig
       attr_reader :packages, :entry_packages, :order, :component_order, :capabilities
-      sig { params(packages: T::Hash[String, PackageNode], entry_packages: T::Array[String], order: T::Array[String], component_order: T::Array[T.untyped], capabilities: T::Hash[String, Capability]).void }
-      def initialize(packages:, entry_packages: [], order: [], component_order: [], capabilities: {}); @packages, @entry_packages, @order, @component_order, @capabilities = packages, entry_packages, order, component_order, capabilities; end
+      sig { params(packages: T::Hash[String, PackageNode], entry_packages: T::Array[String], order: T::Array[String], component_order: T::Array[T.untyped], capabilities: T.nilable(T::Hash[String, Capability])).void }
+      def initialize(packages:, entry_packages: [], order: [], component_order: [], capabilities: nil)
+        @packages, @entry_packages, @order, @component_order = packages, entry_packages, order, component_order
+        @capabilities = T.let(capabilities || {}, T::Hash[String, Capability])
+      end
 
       sig { params(source_path: String).returns(String) }; def self.ruby_package_id(source_path) = "ruby:#{normalize_logical_path(source_path)}"
       sig { params(source_path: String).returns(String) }; def self.helper_package_id(source_path) = "helper:#{normalize_logical_path(source_path)}"

@@ -35,7 +35,9 @@ module Mochi
       parser.validate_source!(block.loop_def.array_name, "each")
       key_expression = block.loop_def.key_expression
       parser.validate_source!(key_expression, "each key") if key_expression
-      scope = parent_scope + [EachRowScope.new(item_name: item_name, index_name: index_name, declared_index: declared_index)]
+      scope = T.let([], T::Array[EachRowScope])
+      parent_scope.each { |entry| scope << entry }
+      scope << EachRowScope.new(item_name: item_name, index_name: index_name, declared_index: declared_index)
       row_span = parser.locator&.locate_row(block.loop_def.array_name)
       fragment = compile_fragment(block.content, block.id, parser, scope, context, ids, row_span)
       EachRowTemplate.new(
