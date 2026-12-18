@@ -3,7 +3,6 @@ source "https://rubygems.org"
 gem "sorbet-runtime"
 gem "sorbet", group: :development
 gem "ffi"
-gem "nokolexbor", "~> 0.8"
 gem "csv"
 
 ruby "~> 4.0"
