@@ -1,8 +1,8 @@
 # typed: strict
 
 require "pathname"
-require "psych"
 require "sorbet-runtime"
+require_relative "../compat/yaml_subset"
 require_relative "diagnostic"
 require_relative "rule_registry"
 
@@ -77,130 +77,125 @@ module Mochi
         sig { params(path: String, project_root: String, config_root: String).returns(Config) }
         def parse_file(path, project_root, config_root)
           content = File.read(path)
-          stream = Psych.parse_stream(content)
-          docs = stream.children
-          raise ConfigError.new(path, "config must contain exactly one YAML document") unless docs.length == 1
-          root_node = docs.first.root
-          raise ConfigError.new(path, "config must be a mapping") unless root_node.is_a?(Psych::Nodes::Mapping)
-          validate_unique_keys!(root_node, path)
-          data = Psych.safe_load(content, permitted_classes: [], permitted_symbols: [], aliases: false)
-          raise ConfigError.new(path, "config must be a mapping") unless data.is_a?(Hash)
-          data.each_key { |key| raise ConfigError.new(path, "config keys must be strings") unless key.is_a?(String) }
+          data = YamlSubset.load_single_mapping(content, path)
+          root_node = YamlSubset.parse_single_mapping(content, path)
           unknown = data.keys - %w[version include exclude rules]
-          raise ConfigError.new(path, "unknown config key '#{unknown.first}'") unless unknown.empty?
-          unless data["version"] == 1 && plain_scalar_value(root_node, "version") == "1"
-            raise ConfigError.new(path, "version must be the integer 1")
+          unless unknown.empty?
+            key_node = root_node.key_node(T.must(unknown.first))
+            raise ConfigError.new(path, "unknown config key '#{unknown.first}'", key_node&.line, key_node&.column)
           end
-          includes = parse_globs(data.fetch("include", DEFAULT_INCLUDE), path, "include")
-          excludes = parse_globs(data.fetch("exclude", []), path, "exclude")
+          unless data.key?("version")
+            raise ConfigError.new(path, "missing required key 'version'", root_node.line, root_node.column)
+          end
+          version_value = data["version"]
+          version_node = root_node.value_node("version")
+          unless version_value.is_a?(Integer) && version_value == 1 && plain_scalar_value(root_node, "version") == "1"
+            if version_value.is_a?(Integer) && plain_scalar_value(root_node, "version") == version_value.to_s
+              raise ConfigError.new(path, "unsupported config version '#{version_value}'; expected 1", version_node&.line, version_node&.column)
+            end
+            raise ConfigError.new(path, "version must be the integer 1", version_node&.line, version_node&.column)
+          end
+          includes = parse_globs(data.fetch("include", DEFAULT_INCLUDE), path, "include", root_node.value_node("include"))
+          excludes = parse_globs(data.fetch("exclude", []), path, "exclude", root_node.value_node("exclude"))
           rules = RuleRegistry.default_rules
           rule_overrides = data.fetch("rules", {})
-          raise ConfigError.new(path, "rules must be a mapping") unless rule_overrides.is_a?(Hash)
           rules_node = mapping_child(root_node, "rules")
+          raise ConfigError.new(path, "rules must be a mapping", rules_node&.line, rules_node&.column) unless rule_overrides.is_a?(Hash)
           rule_overrides.each do |id, value|
             raise ConfigError.new(path, "rule ids must be strings") unless id.is_a?(String)
+            key_node = T.let(rules_node.is_a?(YamlSubset::MappingNode) ? rules_node.key_node(id) : nil, T.nilable(YamlSubset::ScalarNode))
             definition = RuleRegistry.definition(id)
-            raise ConfigError.new(path, "unknown rule '#{id}'") unless definition
-            raise ConfigError.new(path, "rule '#{id}' is always enabled and cannot be configured") unless definition.configurable
-            ast_value = rules_node.is_a?(Psych::Nodes::Mapping) ? mapping_child(rules_node, id) : nil
-            rules[id] = parse_rule_settings(definition, normalize_off(value, ast_value), path, id)
+            raise ConfigError.new(path, "unknown rule '#{id}'", key_node&.line, key_node&.column) unless definition
+            raise ConfigError.new(path, "rule '#{id}' is always enabled and cannot be configured", key_node&.line, key_node&.column) unless definition.configurable
+            ast_value = rules_node.is_a?(YamlSubset::MappingNode) ? mapping_child(rules_node, id) : nil
+            rules[id] = parse_rule_settings(definition, normalize_off(value, ast_value), path, id, ast_value)
           end
           new(path: path, root: config_root, project_root: project_root, include_globs: includes, exclude_globs: excludes, rules: rules)
-        rescue Psych::Exception => error
-          raise ConfigError.new(path, "invalid YAML: #{error.message}")
+        rescue YamlSubset::Error => error
+          raise ConfigError.new(error.path, error.message, error.line, error.column)
         rescue Errno::EACCES, Errno::EIO => error
           raise ConfigError.new(path, "cannot read config: #{error.message}")
         end
 
-        sig { params(value: T.untyped, path: String, context: String).returns(T::Array[String]) }
-        def parse_globs(value, path, context)
-          raise ConfigError.new(path, "#{context} must be a sequence") unless value.is_a?(Array)
-          value.map do |glob|
-            raise ConfigError.new(path, "#{context} entries must be strings") unless glob.is_a?(String)
-            raise ConfigError.new(path, "#{context} glob must not be empty") if glob.empty?
+        sig { params(value: T.untyped, path: String, context: String, node: T.nilable(YamlSubset::Node)).returns(T::Array[String]) }
+        def parse_globs(value, path, context, node = nil)
+          raise ConfigError.new(path, "#{context} must be a sequence", node&.line, node&.column) unless value.is_a?(Array)
+          value.each_with_index.map do |glob, index|
+            item_node = node.is_a?(YamlSubset::SequenceNode) ? node.items[index] : nil
+            raise ConfigError.new(path, "#{context} entries must be strings", item_node&.line, item_node&.column) unless glob.is_a?(String)
+            raise ConfigError.new(path, "#{context} glob must not be empty", item_node&.line, item_node&.column) if glob.empty?
             if Pathname.new(glob).absolute? || glob.split("/").include?("..")
-              raise ConfigError.new(path, "#{context} glob '#{glob}' must be relative to the config directory and not escape it")
+              raise ConfigError.new(path, "#{context} glob '#{glob}' must be relative to the config directory and not escape it", item_node&.line, item_node&.column)
             end
             begin
               File.fnmatch?(glob, "probe/path.rb", File::FNM_EXTGLOB | File::FNM_PATHNAME)
             rescue ArgumentError
-              raise ConfigError.new(path, "malformed #{context} glob '#{glob}'")
+              raise ConfigError.new(path, "malformed #{context} glob '#{glob}'", item_node&.line, item_node&.column)
             end
             glob
           end
         end
 
-        sig { params(definition: RuleDefinition, value: T.untyped, path: String, id: String).returns(RuleSettings) }
-        def parse_rule_settings(definition, value, path, id)
+        sig { params(definition: RuleDefinition, value: T.untyped, path: String, id: String, node: T.nilable(YamlSubset::Node)).returns(RuleSettings) }
+        def parse_rule_settings(definition, value, path, id, node = nil)
           options = definition.default_options.dup
           if value.is_a?(String)
             level = value
+            level_node = node
           elsif value.is_a?(Hash)
             unknown = value.keys - (["severity"] + options.keys)
-            raise ConfigError.new(path, "unknown option '#{unknown.first}' for rule '#{id}'") unless unknown.empty?
+            unless unknown.empty?
+              unknown_node = node.is_a?(YamlSubset::MappingNode) ? node.key_node(unknown.first.to_s) : node
+              raise ConfigError.new(path, "unknown option '#{unknown.first}' for rule '#{id}'", unknown_node&.line, unknown_node&.column)
+            end
             level = value["severity"]
-            raise ConfigError.new(path, "rule '#{id}' requires a severity") unless level
+            level_node = node.is_a?(YamlSubset::MappingNode) ? node.value_node("severity") : node
+            raise ConfigError.new(path, "rule '#{id}' requires a severity", node&.line, node&.column) unless level
             options.each_key do |name|
               next unless value.key?(name)
               candidate = value[name]
               unless candidate.is_a?(Integer) && candidate.positive?
-                raise ConfigError.new(path, "option '#{name}' for rule '#{id}' must be a positive integer")
+                opt_node = node.is_a?(YamlSubset::MappingNode) ? node.value_node(name) : node
+                raise ConfigError.new(path, "option '#{name}' for rule '#{id}' must be a positive integer", opt_node&.line, opt_node&.column)
               end
               options[name] = candidate
             end
           else
-            raise ConfigError.new(path, "rule '#{id}' must be a severity or mapping")
+            raise ConfigError.new(path, "rule '#{id}' must be a severity or mapping", node&.line, node&.column)
           end
-          raise ConfigError.new(path, "invalid severity '#{level}' for rule '#{id}'") unless %w[error warning off].include?(level)
+          unless %w[error warning off].include?(level)
+            raise ConfigError.new(path, "invalid severity '#{level}' for rule '#{id}'", level_node&.line, level_node&.column)
+          end
           RuleSettings.new(level.to_sym, options)
         end
 
-        sig { params(node: Psych::Nodes::Node, path: String).void }
-        def validate_unique_keys!(node, path)
-          case node
-          when Psych::Nodes::Mapping
-            names = []
-            node.children.each_slice(2) do |key, value|
-              unless key.is_a?(Psych::Nodes::Scalar) && key.tag.nil?
-                raise ConfigError.new(path, "mapping keys must be strings", key.start_line + 1, key.start_column + 1)
-              end
-              names << key.value
-              validate_unique_keys!(value, path)
-            end
-            duplicate = names.group_by(&:itself).find { |_name, occurrences| occurrences.length > 1 }
-            raise ConfigError.new(path, "duplicate key '#{duplicate.first}' in config") if duplicate
-          when Psych::Nodes::Sequence
-            node.children.each { |child| validate_unique_keys!(child, path) }
-          end
-        end
-
-        sig { params(node: Psych::Nodes::Mapping, key: String).returns(T.nilable(String)) }
+        sig { params(node: YamlSubset::MappingNode, key: String).returns(T.nilable(String)) }
         def plain_scalar_value(node, key)
-          node.children.each_slice(2) do |name, value|
-            return value.value if name.is_a?(Psych::Nodes::Scalar) && name.value == key && value.is_a?(Psych::Nodes::Scalar) && value.plain
+          node.entries.each do |name, value|
+            return value.raw_text if name.value == key && value.is_a?(YamlSubset::ScalarNode) && value.plain?
           end
           nil
         end
 
-        sig { params(node: Psych::Nodes::Node, key: String).returns(T.nilable(Psych::Nodes::Node)) }
+        sig { params(node: YamlSubset::Node, key: String).returns(T.nilable(YamlSubset::Node)) }
         def mapping_child(node, key)
-          return nil unless node.is_a?(Psych::Nodes::Mapping)
-          node.children.each_slice(2) do |name, value|
-            return value if name.is_a?(Psych::Nodes::Scalar) && name.value == key
+          return nil unless node.is_a?(YamlSubset::MappingNode)
+          node.entries.each do |name, value|
+            return value if name.value == key
           end
           nil
         end
 
-        sig { params(value: T.untyped, node: T.nilable(Psych::Nodes::Node)).returns(T.untyped) }
+        sig { params(value: T.untyped, node: T.nilable(YamlSubset::Node)).returns(T.untyped) }
         def normalize_off(value, node)
-          if node.is_a?(Psych::Nodes::Mapping)
+          if node.is_a?(YamlSubset::MappingNode)
             severity = mapping_child(node, "severity")
-            if severity.is_a?(Psych::Nodes::Scalar) && severity.plain && severity.value == "off"
+            if severity.is_a?(YamlSubset::ScalarNode) && severity.plain? && severity.raw_text == "off"
               return "off" if value == false
               return value.merge("severity" => "off") if value.is_a?(Hash)
             end
           end
-          return "off" if value == false && node.is_a?(Psych::Nodes::Scalar) && node.plain && node.value == "off"
+          return "off" if value == false && node.is_a?(YamlSubset::ScalarNode) && node.plain? && node.raw_text == "off"
           value
         end
 
