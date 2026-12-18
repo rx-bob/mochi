@@ -164,11 +164,15 @@ module Prism
   class LambdaNode < Node
     def parameters; end
     def body; end
+    def opening_loc; end
+    def closing_loc; end
   end
 
   class SuperNode < Node
     def keyword_loc; end
+    def lparen_loc; end
     def arguments; end
+    def rparen_loc; end
     def block; end
   end
 
@@ -577,6 +581,7 @@ module Prism
 
   class RescueNode < Node
     def exceptions; end
+    def operator_loc; end
     def reference; end
     def statements; end
     def subsequent; end

@@ -12,6 +12,10 @@ module Mochi
 
       UNARY_OPERATORS = T.let(%i[-@ +@ ! ~].freeze, T::Array[Symbol])
 
+      OPERATOR_METHOD_NAMES = T.let(%w[
+        + - * / % ** == != === <=> < <= > >= << >> & | ^ ~ =~ !~ ! [] []= +@ -@ ~@ `
+      ].freeze, T::Array[String])
+
       ERROR_CONTAINER_TYPES = T.let(%w[
         program body_statement class module singleton_class method singleton_method
         hash array call argument_list if elsif else unless while until case case_match
@@ -472,8 +476,8 @@ module Mochi
           when Prism::RangeNode then "range"
           when Prism::AliasMethodNode, Prism::AliasGlobalVariableNode then "alias"
           when Prism::UndefNode then "undef"
-          when Prism::IntegerNode then "integer"
-          when Prism::FloatNode then "float"
+          when Prism::IntegerNode then signed_numeric_literal?(@raw) ? "unary" : "integer"
+          when Prism::FloatNode then signed_numeric_literal?(@raw) ? "unary" : "float"
           when Prism::RationalNode then "rational"
           when Prism::ImaginaryNode then "complex"
           when Prism::TrueNode then "true"
@@ -527,6 +531,144 @@ module Mochi
             !node.receiver.nil? &&
             node.arguments.nil? &&
             node.block.nil?)
+        end
+
+        sig { params(prism_node: T.untyped).returns(T::Boolean) }
+        def signed_numeric_literal?(prism_node)
+          return false unless prism_node.is_a?(Prism::IntegerNode) || prism_node.is_a?(Prism::FloatNode)
+
+          first_b = @source.getbyte(prism_node.location.start_offset)
+          first_b == 45 || first_b == 43
+        end
+
+        sig { params(opening_loc: T.nilable(Prism::Location)).returns(T::Boolean) }
+        def single_quoted_opening?(opening_loc)
+          return false unless opening_loc
+
+          slice = opening_loc.slice
+          slice == "'" || slice == ":'" || slice.start_with?("%q") || slice.start_with?("%w") || slice.start_with?("%i")
+        end
+
+        sig { params(start_b: Integer, end_b: Integer).returns(Node) }
+        def method_name_node(start_b, end_b)
+          slice = @source.byteslice(start_b, end_b - start_b) || ""
+          if OPERATOR_METHOD_NAMES.include?(slice)
+            make_virtual("operator", start_b, end_b)
+          elsif slice.end_with?("=") && slice.bytesize > 1
+            inner = make_virtual("identifier", start_b, end_b - 1)
+            make_virtual("setter", start_b, end_b, named: [inner], fields: { "name" => inner })
+          else
+            make_virtual("identifier", start_b, end_b)
+          end
+        end
+
+        sig { params(node: Prism::Node).returns(Node) }
+        def alias_name_node(node)
+          if node.is_a?(Prism::SymbolNode) && node.opening_loc.nil?
+            loc = node.value_loc || node.location
+            slice = loc.slice
+            node_type = OPERATOR_METHOD_NAMES.include?(slice) ? "operator" : "identifier"
+            make_virtual(node_type, loc.start_offset, loc.end_offset)
+          else
+            wrap(node)
+          end
+        end
+
+        sig { params(byte_offset: Integer).returns(T::Boolean) }
+        def hex_byte?(byte_offset)
+          b = @source.getbyte(byte_offset)
+          return false unless b
+
+          (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102)
+        end
+
+        sig { params(byte_offset: Integer).returns(T::Boolean) }
+        def octal_byte?(byte_offset)
+          b = @source.getbyte(byte_offset)
+          !!(b && b >= 48 && b <= 55)
+        end
+
+        sig { params(byte_offset: Integer).returns(Integer) }
+        def utf8_char_bytes(byte_offset)
+          b = @source.getbyte(byte_offset)
+          return 1 unless b
+          return 1 if b < 0x80
+          return 2 if (b & 0xE0) == 0xC0
+          return 3 if (b & 0xF0) == 0xE0
+          return 4 if (b & 0xF8) == 0xF0
+
+          1
+        end
+
+        sig { params(esc_start: Integer, limit_end: Integer).returns(Integer) }
+        def escape_sequence_end(esc_start, limit_end)
+          return limit_end if esc_start + 1 >= limit_end
+
+          next_b = @source.getbyte(esc_start + 1)
+          return limit_end unless next_b
+
+          if next_b == 120 # \xH or \xHH
+            pos = esc_start + 2
+            pos += 1 if pos < limit_end && hex_byte?(pos)
+            pos += 1 if pos < limit_end && hex_byte?(pos)
+            return pos
+          elsif next_b == 117 # \uHHHH or \u{...}
+            if esc_start + 2 < limit_end && @source.getbyte(esc_start + 2) == 123
+              pos = esc_start + 3
+              while pos < limit_end && @source.getbyte(pos) != 125
+                pos += 1
+              end
+              pos += 1 if pos < limit_end && @source.getbyte(pos) == 125
+              return pos
+            elsif esc_start + 5 < limit_end &&
+                  hex_byte?(esc_start + 2) && hex_byte?(esc_start + 3) &&
+                  hex_byte?(esc_start + 4) && hex_byte?(esc_start + 5)
+              return esc_start + 6
+            end
+            return esc_start + 2
+          elsif next_b >= 48 && next_b <= 55 # \O, \OO, \OOO
+            pos = esc_start + 2
+            pos += 1 if pos < limit_end && octal_byte?(pos)
+            pos += 1 if pos < limit_end && octal_byte?(pos)
+            return pos
+          elsif next_b == 13 && esc_start + 2 < limit_end && @source.getbyte(esc_start + 2) == 10
+            return esc_start + 3
+          end
+
+          [esc_start + 1 + utf8_char_bytes(esc_start + 1), limit_end].min
+        end
+
+        sig do
+          params(
+            target: T::Array[Node],
+            content_type: String,
+            start_b: Integer,
+            end_b: Integer,
+            allow_escapes: T::Boolean
+          ).void
+        end
+        def append_content_with_escapes(target, content_type, start_b, end_b, allow_escapes)
+          return if end_b <= start_b
+
+          unless allow_escapes
+            target << make_virtual(content_type, start_b, end_b)
+            return
+          end
+
+          chunk_start = start_b
+          i = start_b
+          while i < end_b
+            if @source.getbyte(i) == 92 && i + 1 < end_b
+              target << make_virtual(content_type, chunk_start, i) if i > chunk_start
+              esc_end = escape_sequence_end(i, end_b)
+              target << make_virtual("escape_sequence", i, esc_end)
+              i = esc_end
+              chunk_start = esc_end
+            else
+              i += 1
+            end
+          end
+          target << make_virtual(content_type, chunk_start, end_b) if chunk_start < end_b
         end
 
         sig { params(node: Prism::SymbolNode).returns(String) }
@@ -587,8 +729,22 @@ module Mochi
           named = T.let([], T::Array[Node])
 
           build_for_prism_node(@raw, named)
+          attach_container_comments(@raw, named)
           @named_children_cache = named
           maybe_inject_fallback_error
+        end
+
+        sig { params(raw: T.untyped, named: T::Array[Node]).void }
+        def attach_container_comments(raw, named)
+          case raw
+          when Prism::ClassNode, Prism::ModuleNode, Prism::SingletonClassNode,
+               Prism::DefNode, Prism::BlockNode, Prism::IfNode, Prism::UnlessNode,
+               Prism::WhileNode, Prism::UntilNode, Prism::CaseNode, Prism::CaseMatchNode,
+               Prism::WhenNode, Prism::InNode, Prism::ForNode, Prism::BeginNode,
+               Prism::RescueNode, Prism::EnsureNode, Prism::ElseNode,
+               Prism::HashNode, Prism::ArrayNode, Prism::LambdaNode, Prism::ParenthesesNode
+            attach_unclaimed_comments(named, compute_raw_start(raw), compute_raw_end(raw))
+          end
         end
 
         sig { void }
@@ -672,13 +828,23 @@ module Mochi
             build_method_parameters(raw, named)
           when Prism::BlockParametersNode
             build_block_parameters(raw, named)
-          when Prism::OptionalParameterNode, Prism::OptionalKeywordParameterNode
+          when Prism::OptionalParameterNode
             name_node = make_virtual("identifier", raw.name_loc.start_offset, raw.name_loc.end_offset)
             val_node = wrap(raw.value)
             named << name_node << val_node
             @fields_cache = { "name" => name_node, "value" => val_node }
-          when Prism::RestParameterNode, Prism::RequiredKeywordParameterNode,
-               Prism::KeywordRestParameterNode, Prism::BlockParameterNode
+          when Prism::OptionalKeywordParameterNode
+            name_end = raw.name_loc.slice.end_with?(":") ? raw.name_loc.end_offset - 1 : raw.name_loc.end_offset
+            name_node = make_virtual("identifier", raw.name_loc.start_offset, name_end)
+            val_node = wrap(raw.value)
+            named << name_node << val_node
+            @fields_cache = { "name" => name_node, "value" => val_node }
+          when Prism::RequiredKeywordParameterNode
+            name_end = raw.name_loc.slice.end_with?(":") ? raw.name_loc.end_offset - 1 : raw.name_loc.end_offset
+            name_node = make_virtual("identifier", raw.name_loc.start_offset, name_end)
+            named << name_node
+            @fields_cache = { "name" => name_node }
+          when Prism::RestParameterNode, Prism::KeywordRestParameterNode, Prism::BlockParameterNode
             name_node = make_virtual("identifier", raw.name_loc.start_offset, raw.name_loc.end_offset)
             named << name_node
             @fields_cache = { "name" => name_node }
@@ -705,32 +871,35 @@ module Mochi
             if raw.arguments
               arg_list = build_argument_list_node(raw.arguments, nil)
               named << arg_list
-              @fields_cache = { "arguments" => arg_list }
             end
           when Prism::StringNode
             if !heredoc_raw?(raw) && raw.content_loc && raw.content_loc.length.positive?
-              named << make_virtual("string_content", raw.content_loc.start_offset, raw.content_loc.end_offset)
+              allow_esc = !single_quoted_opening?(raw.opening_loc)
+              append_content_with_escapes(named, "string_content", raw.content_loc.start_offset, raw.content_loc.end_offset, allow_esc)
             end
           when Prism::InterpolatedStringNode
             build_interpolated_string(raw, named)
           when Prism::XStringNode, Prism::RegularExpressionNode
             if !heredoc_raw?(raw) && raw.content_loc && raw.content_loc.length.positive?
-              named << make_virtual("string_content", raw.content_loc.start_offset, raw.content_loc.end_offset)
+              append_content_with_escapes(named, "string_content", raw.content_loc.start_offset, raw.content_loc.end_offset, true)
             end
           when Prism::InterpolatedXStringNode, Prism::InterpolatedRegularExpressionNode
             unless heredoc_raw?(raw)
-              raw.parts.each { |part| named << wrap_interpolation_part(part) }
+              raw.parts.each { |part| append_interpolation_part(named, part, true) }
             end
           when Prism::SymbolNode
             if raw.opening_loc && raw.opening_loc.slice != ":"
               if raw.value_loc && raw.value_loc.length.positive?
-                content = make_virtual("string_content", raw.value_loc.start_offset, raw.value_loc.end_offset)
-                named << content
-                @fields_cache = { "name" => content } unless raw.closing_loc&.slice&.end_with?(":")
+                allow_esc = !single_quoted_opening?(raw.opening_loc)
+                append_content_with_escapes(named, "string_content", raw.value_loc.start_offset, raw.value_loc.end_offset, allow_esc)
+                if named.length == 1 && !raw.closing_loc&.slice&.end_with?(":")
+                  @fields_cache = { "name" => T.must(named.first) }
+                end
               end
             end
           when Prism::InterpolatedSymbolNode
-            raw.parts.each { |part| named << wrap_interpolation_part(part) }
+            allow_esc = !single_quoted_opening?(raw.opening_loc)
+            raw.parts.each { |part| append_interpolation_part(named, part, allow_esc) }
           when Prism::EmbeddedStatementsNode
             if raw.statements
               raw.statements.body.each { |stmt| named << wrap(stmt) }
@@ -942,8 +1111,23 @@ module Mochi
               r = wrap(raw.right)
               named << r
             end
-          when Prism::AliasMethodNode, Prism::AliasGlobalVariableNode
-            named << wrap(raw.new_name) << wrap(raw.old_name)
+          when Prism::AliasMethodNode
+            new_n = alias_name_node(raw.new_name)
+            old_n = alias_name_node(raw.old_name)
+            named << new_n << old_n
+            @fields_cache = { "name" => new_n, "alias" => old_n }
+          when Prism::AliasGlobalVariableNode
+            new_n = wrap(raw.new_name)
+            old_n = wrap(raw.old_name)
+            named << new_n << old_n
+            @fields_cache = { "name" => new_n, "alias" => old_n }
+          when Prism::IntegerNode, Prism::FloatNode
+            if signed_numeric_literal?(raw)
+              op_type = raw.is_a?(Prism::IntegerNode) ? "integer" : "float"
+              operand = make_virtual(op_type, raw.location.start_offset + 1, raw.location.end_offset)
+              named << operand
+              @fields_cache = { "operand" => operand }
+            end
           when Prism::UndefNode
             raw.names.each { |n| named << wrap(n) }
           when Prism::MatchWriteNode
@@ -961,20 +1145,46 @@ module Mochi
         sig { params(raw: Prism::ProgramNode, named: T::Array[Node]).void }
         def build_program(raw, named)
           build_statements(raw.statements, named, update_bounds: false) if raw.statements
-          owner = @owner
-          if owner
-            owner.comments.each do |comment|
-              named << Node.new(comment, @source, owner)
-            end
-            named.sort_by!(&:start_byte)
-          end
+          attach_unclaimed_comments(named, 0, @source.bytesize)
           if named.empty?
             @start_byte_cache = 0
             @end_byte_cache = @source.bytesize
           else
             @start_byte_cache = T.must(named.first).start_byte
-            @end_byte_cache = [raw.location.end_offset, T.must(named.map(&:end_byte).max)].max
+            @end_byte_cache = @source.bytesize
           end
+        end
+
+        sig { params(named: T::Array[Node], range_start: Integer, range_end: Integer).void }
+        def attach_unclaimed_comments(named, range_start, range_end)
+          owner = @owner
+          return unless owner
+
+          comments = owner.comments
+          return if comments.empty?
+
+          idx = comments.bsearch_index { |c| c.location.start_offset >= range_start }
+          return unless idx
+
+          added = T.let(false, T::Boolean)
+          while idx < comments.length
+            comment = T.must(comments[idx])
+            cs = comment.location.start_offset
+            break if cs >= range_end
+
+            ce = comment.location.end_offset
+            if ce <= range_end
+              enclosed = named.any? do |child|
+                child.start_byte <= cs && ce <= child.end_byte
+              end
+              unless enclosed
+                named << Node.new(comment, @source, owner)
+                added = true
+              end
+            end
+            idx += 1
+          end
+          named.sort_by!(&:start_byte) if added
         end
 
         sig { params(raw: Prism::StatementsNode, named: T::Array[Node], update_bounds: T::Boolean).void }
@@ -985,6 +1195,7 @@ module Mochi
               named << build_heredoc_body_node(heredoc_raw)
             end
           end
+          attach_unclaimed_comments(named, raw.location.start_offset, raw.location.end_offset)
           return unless update_bounds
 
           if named.empty?
@@ -1043,12 +1254,15 @@ module Mochi
           while end_token_start < closing_end && [32, 9].include?(@source.getbyte(end_token_start))
             end_token_start += 1
           end
+          allow_escapes = !raw.opening_loc.slice.include?("'")
 
           if raw.is_a?(Prism::StringNode) || raw.is_a?(Prism::XStringNode)
             raw_content_start = raw.content_loc ? raw.content_loc.start_offset : closing_start
             body_start = adjust_heredoc_body_start(raw_content_start, raw.opening_loc.end_offset)
             children = T.let([], T::Array[Node])
-            if end_token_start >= body_start
+            if end_token_start > body_start
+              append_content_with_escapes(children, "heredoc_content", body_start, end_token_start, allow_escapes)
+            elsif end_token_start == body_start
               children << make_virtual("heredoc_content", body_start, end_token_start)
             end
             children << make_virtual("heredoc_end", end_token_start, closing_end)
@@ -1058,23 +1272,40 @@ module Mochi
             first_part_start = parts.empty? ? closing_start : parts.first.location.start_offset
             body_start = adjust_heredoc_body_start(first_part_start, raw.opening_loc.end_offset)
             children = T.let([], T::Array[Node])
+            pending_start = T.let(nil, T.nilable(Integer))
+            pending_end = T.let(nil, T.nilable(Integer))
             parts.each_with_index do |part, idx|
               if part.is_a?(Prism::StringNode)
                 ps = idx.zero? ? body_start : part.location.start_offset
                 pe = idx == parts.length - 1 ? end_token_start : part.location.end_offset
-                children << make_virtual("heredoc_content", ps, pe)
+                if pending_start
+                  pending_end = pe
+                else
+                  pending_start = ps
+                  pending_end = pe
+                end
               else
-                if idx.zero? && part.location.start_offset > body_start
-                  children << make_virtual("heredoc_content", body_start, part.location.start_offset)
+                if pending_start && pending_end
+                  append_content_with_escapes(children, "heredoc_content", pending_start, pending_end, allow_escapes)
+                  pending_start = nil
+                  pending_end = nil
+                elsif idx.zero? && part.location.start_offset > body_start
+                  append_content_with_escapes(children, "heredoc_content", body_start, part.location.start_offset, allow_escapes)
                 end
                 children << wrap(part)
                 if idx == parts.length - 1 && end_token_start > part.location.end_offset
-                  children << make_virtual("heredoc_content", part.location.end_offset, end_token_start)
+                  append_content_with_escapes(children, "heredoc_content", part.location.end_offset, end_token_start, allow_escapes)
                 end
               end
             end
-            if parts.empty? && end_token_start >= body_start
-              children << make_virtual("heredoc_content", body_start, end_token_start)
+            if pending_start && pending_end
+              append_content_with_escapes(children, "heredoc_content", pending_start, pending_end, allow_escapes)
+            elsif parts.empty? && end_token_start >= body_start
+              if end_token_start > body_start
+                append_content_with_escapes(children, "heredoc_content", body_start, end_token_start, allow_escapes)
+              else
+                children << make_virtual("heredoc_content", body_start, end_token_start)
+              end
             end
             children << make_virtual("heredoc_end", end_token_start, closing_end)
             make_virtual("heredoc_body", body_start, closing_end, named: children)
@@ -1100,7 +1331,7 @@ module Mochi
             fields_hash["object"] = recv
             named << recv
           end
-          name_node = make_virtual("identifier", raw.name_loc.start_offset, raw.name_loc.end_offset)
+          name_node = method_name_node(raw.name_loc.start_offset, raw.name_loc.end_offset)
           fields_hash["name"] = name_node
           named << name_node
           if raw.parameters
@@ -1116,7 +1347,9 @@ module Mochi
             named << params_node
           end
           if raw.body
-            body_node = if raw.body.is_a?(Prism::BeginNode)
+            body_node = if raw.end_keyword_loc.nil? && raw.body.is_a?(Prism::StatementsNode) && raw.body.body.length == 1
+                          wrap(raw.body.body.first)
+                        elsif raw.body.is_a?(Prism::BeginNode)
                           begin_children = T.let([], T::Array[Node])
                           build_begin_children(raw.body, begin_children)
                           bs = begin_children.empty? ? raw.body.location.start_offset : T.must(begin_children.first).start_byte
@@ -1216,7 +1449,8 @@ module Mochi
             named << recv
           end
           if raw.message_loc
-            meth = make_virtual("identifier", raw.message_loc.start_offset, raw.message_loc.end_offset)
+            meth_type = OPERATOR_METHOD_NAMES.include?(raw.message_loc.slice) ? "operator" : "identifier"
+            meth = make_virtual(meth_type, raw.message_loc.start_offset, raw.message_loc.end_offset)
             fields_hash["method"] = meth
             named << meth
           end
@@ -1326,6 +1560,12 @@ module Mochi
                           bs = children.empty? ? raw.body.location.start_offset : T.must(children.first).start_byte
                           be = children.empty? ? raw.body.location.end_offset : T.must(children.map(&:end_byte).max)
                           make_virtual(body_type, bs, be, named: children)
+                        elsif raw.body.is_a?(Prism::BeginNode)
+                          children = T.let([], T::Array[Node])
+                          build_begin_children(raw.body, children)
+                          bs = children.empty? ? raw.body.location.start_offset : T.must(children.first).start_byte
+                          be = children.empty? ? raw.body.location.end_offset : T.must(children.map(&:end_byte).max)
+                          make_virtual(body_type, bs, be, named: children)
                         else
                           wrap(raw.body)
                         end
@@ -1350,8 +1590,10 @@ module Mochi
             body_children = raw.body.is_a?(Prism::StatementsNode) ? statements_children(raw.body) : [wrap(raw.body)]
             bs = raw.body.location.start_offset
             be = raw.body.location.end_offset
+            blk_s = raw.opening_loc ? raw.opening_loc.start_offset : bs
+            blk_e = raw.closing_loc ? raw.closing_loc.end_offset : be
             block_body = make_virtual("block_body", bs, be, named: body_children)
-            block_node = make_virtual("block", bs, be, named: [block_body], fields: { "body" => block_body })
+            block_node = make_virtual("block", blk_s, blk_e, named: [block_body], fields: { "body" => block_body })
             fields_hash["body"] = block_node
             named << block_node
           end
@@ -1364,7 +1606,7 @@ module Mochi
           fields_hash = { "method" => super_tok }
           named << super_tok
           block_arg = raw.block.is_a?(Prism::BlockArgumentNode) ? raw.block : nil
-          arg_list = build_argument_list_node(raw.arguments, block_arg)
+          arg_list = build_argument_list_node(raw.arguments, block_arg, raw.lparen_loc, raw.rparen_loc)
           fields_hash["arguments"] = arg_list
           named << arg_list
           if raw.block.is_a?(Prism::BlockNode)
@@ -1379,21 +1621,22 @@ module Mochi
         def build_interpolated_string(raw, named)
           return if heredoc_raw?(raw)
 
+          allow_esc = !single_quoted_opening?(raw.opening_loc)
           raw.parts.each do |part|
             if raw.opening_loc.nil? && raw.closing_loc.nil?
               named << wrap(part)
             else
-              named << wrap_interpolation_part(part)
+              append_interpolation_part(named, part, allow_esc)
             end
           end
         end
 
-        sig { params(part: Prism::Node).returns(Node) }
-        def wrap_interpolation_part(part)
+        sig { params(target: T::Array[Node], part: Prism::Node, allow_escapes: T::Boolean).void }
+        def append_interpolation_part(target, part, allow_escapes)
           if part.is_a?(Prism::StringNode)
-            make_virtual("string_content", part.location.start_offset, part.location.end_offset)
+            append_content_with_escapes(target, "string_content", part.location.start_offset, part.location.end_offset, allow_escapes)
           else
-            wrap(part)
+            target << wrap(part)
           end
         end
 
@@ -1401,25 +1644,29 @@ module Mochi
         def build_array(raw, named)
           opening = raw.opening_loc&.slice
           if opening && (opening.start_with?("%w") || opening.start_with?("%W"))
+            allow_esc = opening.start_with?("%W")
             raw.elements.each do |el|
-              children = if el.is_a?(Prism::StringNode)
-                           [make_virtual("string_content", el.location.start_offset, el.location.end_offset)]
-                         elsif el.is_a?(Prism::InterpolatedStringNode)
-                           el.parts.map { |p| wrap_interpolation_part(p) }
-                         else
-                           [wrap(el)]
-                         end
+              children = T.let([], T::Array[Node])
+              if el.is_a?(Prism::StringNode)
+                append_content_with_escapes(children, "string_content", el.location.start_offset, el.location.end_offset, allow_esc)
+              elsif el.is_a?(Prism::InterpolatedStringNode)
+                el.parts.each { |p| append_interpolation_part(children, p, allow_esc) }
+              else
+                children << wrap(el)
+              end
               named << make_virtual("bare_string", el.location.start_offset, el.location.end_offset, named: children)
             end
           elsif opening && (opening.start_with?("%i") || opening.start_with?("%I"))
+            allow_esc = opening.start_with?("%I")
             raw.elements.each do |el|
-              children = if el.is_a?(Prism::SymbolNode)
-                           [make_virtual("string_content", el.location.start_offset, el.location.end_offset)]
-                         elsif el.is_a?(Prism::InterpolatedSymbolNode)
-                           el.parts.map { |p| wrap_interpolation_part(p) }
-                         else
-                           [wrap(el)]
-                         end
+              children = T.let([], T::Array[Node])
+              if el.is_a?(Prism::SymbolNode)
+                append_content_with_escapes(children, "string_content", el.location.start_offset, el.location.end_offset, allow_esc)
+              elsif el.is_a?(Prism::InterpolatedSymbolNode)
+                el.parts.each { |p| append_interpolation_part(children, p, allow_esc) }
+              else
+                children << wrap(el)
+              end
               named << make_virtual("bare_symbol", el.location.start_offset, el.location.end_offset, named: children)
             end
           else
@@ -1448,7 +1695,13 @@ module Mochi
                         make_virtual("left_assignment_list", inner.start_byte, inner.end_byte, named: [inner])
                       else
                         ls = lhs_items.empty? ? raw.location.start_offset : T.must(lhs_items.first).start_byte
-                        le = lhs_items.empty? ? raw.location.start_offset : T.must(lhs_items.last).end_byte
+                        le = if raw.rest.is_a?(Prism::ImplicitRestNode)
+                               raw.rest.location.end_offset
+                             elsif lhs_items.empty?
+                               raw.location.start_offset
+                             else
+                               T.must(lhs_items.last).end_byte
+                             end
                         make_virtual("left_assignment_list", ls, le, named: lhs_items)
                       end
 
@@ -1575,14 +1828,28 @@ module Mochi
 
         sig { params(raw: Prism::RescueNode, named: T::Array[Node]).void }
         def build_rescue(raw, named)
-          raw.exceptions.each { |ex| named << wrap(ex) }
-          named << wrap(raw.reference) if raw.reference
+          fields_hash = T.let({}, T::Hash[String, Node])
+          unless raw.exceptions.empty?
+            ex_nodes = T.let(raw.exceptions.map { |ex| wrap(ex) }, T::Array[Node])
+            ex_group = make_virtual("exceptions", T.must(ex_nodes.first).start_byte, T.must(ex_nodes.last).end_byte,
+              named: ex_nodes)
+            named << ex_group
+            fields_hash["exceptions"] = ex_group
+          end
+          if raw.reference
+            ref_node = wrap(raw.reference)
+            ev_start = raw.operator_loc ? raw.operator_loc.start_offset : ref_node.start_byte
+            ev_node = make_virtual("exception_variable", ev_start, ref_node.end_byte, named: [ref_node])
+            named << ev_node
+            fields_hash["variable"] = ev_node
+          end
           if raw.statements
             body_node = make_virtual("then", raw.statements.location.start_offset, raw.statements.location.end_offset,
               named: statements_children(raw.statements))
             named << body_node
-            @fields_cache = { "body" => body_node }
+            fields_hash["body"] = body_node
           end
+          @fields_cache = fields_hash unless fields_hash.empty?
         end
       end
 
