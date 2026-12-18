@@ -30,10 +30,8 @@ The sections below describe the current implementation and its contracts.
 For application setup, follow the [README quickstart](README.md#getting-started).
 To build Mochi itself, install these prerequisites:
 
-* [Crystal](https://crystal-lang.org/) and [Task](https://taskfile.dev)
-* Ruby for the development installer and Ruby test recorder
+* [Ruby](https://www.ruby-lang.org/) (4.0+ with Prism), [Spinel](https://github.com/matz/spinel), and [Task](https://taskfile.dev)
 * Node.js for runtime and Playwright tests
-* Prebuilt libraries in `fragments/libs` (see [external library setup](docs/BUILD_INSTRUCTIONS_EXT_LIBS.md))
 * Compatible `mrbc` and GVM runtime artifacts; Emscripten is needed only to rebuild the GVM WASM runtime
 
 ```
@@ -43,7 +41,7 @@ task build
 task install
 ```
 
-The Crystal compiler emits a `mochi-gvm` bundle: `mochi-gvm.wasm`, `mochi-gvm.js`, `mochi-loader.js`, `mochi-manifest.json`, one `.chi` file and one descriptor JSON file per component, one `.chi` file per Ruby dependency package, and separate files for shared styles and requested icons. It also writes a local adapter for each reachable host capability: formatting, time, network, layout, shortcuts, pointer, drag, files, or download. Pure Ruby/VM capabilities such as JSON need no host adapter. Unused optional packages and adapters are omitted. It does not generate component-specific JavaScript.
+The Ruby Spinel compiler emits a `mochi-gvm` bundle: `mochi-gvm.wasm`, `mochi-gvm.js`, `mochi-loader.js`, `mochi-manifest.json`, one `.chi` file and one descriptor JSON file per component, one `.chi` file per Ruby dependency package, and separate files for shared styles and requested icons. It also writes a local adapter for each reachable host capability: formatting, time, network, layout, shortcuts, pointer, drag, files, or download. Pure Ruby/VM capabilities such as JSON need no host adapter. Unused optional packages and adapters are omitted. It does not generate component-specific JavaScript.
 
 `mochi-manifest.json` is the compact entry index for the bundle. It records a `schema_version` for the bundle format and lists each component's identity, dependency package, and descriptor location. Templates, local styles, bindings, props, and events live in the per-component descriptor instead of the entry manifest. A loader that does not support the bundle schema fails before it runs Ruby bytecode, and a descriptor whose schema does not match the entry manifest fails with the component name. Each component descriptor names its dependency package, and every package records the Ruby files, shared helpers, styles, and optional capabilities it owns. An optional capability is a versioned record with a local adapter location and an explicit table of synchronous or asynchronous operations. The compiler builds this graph from literal `require` and `require_relative` calls, component tags used in templates, and the package that exports each referenced Ruby constant. Dynamic loading such as `load`, `autoload`, or an interpolated require path stops the build with the Ruby source location. Missing and duplicate dependencies also stop the build. Dependency order is sorted and reproducible, and package identities do not contain checkout paths.
 
@@ -57,7 +55,7 @@ On first use, the loader fetches that component's descriptor, its shared style f
 |---|---|
 | `task run` | Build the compiler and compile `compiler/motestproj` into `build_gvm` |
 | `task build` | Build the `compiler/mochi` binary |
-| `task specs` | Run the Crystal compiler specs |
+| `task specs` | Run Ruby compiler tests and Sorbet typecheck |
 | `task lint` | Lint the tracked positive fixture inventory with each project's policy or built-in defaults |
 | `task typecheck` | Typecheck the motestproj components with Sorbet |
 | `task framework:e2e` | Run portable framework browser regressions, including all UI fixtures |
@@ -84,9 +82,7 @@ scripts/run_capped.sh 900 /tmp/mochi_task_check.log task check
 The runner preserves the calling environment, writes the full log, returns 124
 on timeout, and prints the last 40 log lines on failure or timeout. `task specs`
 and the browser tasks configure Homebrew Python and the Emscripten LLVM bin
-automatically when available. Do not wrap Crystal commands in `env -i` or
-`perl exec`; those can strip `DYLD_LIBRARY_PATH` and make the binary fail before
-the suite starts.
+automatically when available.
 
 ### Ruby behavior test coverage
 

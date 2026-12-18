@@ -25,13 +25,9 @@ mo_build
 mo_build_cr
 bundle.js
 
-compiler/lib
 compiler/mochi
-compiler/mochi.dwarf
 compiler/build
-compiler/src/generated
-/compiler/src/sorbet/test_simple.dwarf
-compiler/**/*.md
+compiler/.cache/
 
 devground/a
 devground/bundle.js

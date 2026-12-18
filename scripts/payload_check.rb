@@ -17,7 +17,7 @@ require "zlib"
 module PayloadCheck
   ROOT = File.expand_path("..", __dir__)
   COMPILER = File.join(ROOT, "compiler", "mochi")
-  FIXTURES = File.join(ROOT, "compiler", "spec", "fixtures", "payload")
+  FIXTURES = File.join(ROOT, "compiler", "test", "fixtures", "payload")
   BUDGETS_PATH = File.join(ROOT, "references", "payload_budgets.json")
 
   class Failure < StandardError; end

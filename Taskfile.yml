@@ -1,12 +1,23 @@
 version: '3'
 
 vars:
-  FRAG_CONFIG:
+  RUBY_BIN:
     sh: |
-      if [ "$(uname -s)" = "Darwin" ]; then
-        echo 'export LIBRARY_PATH="" && export DYLD_LIBRARY_PATH="{{.ROOT_DIR}}/fragments/libs" && export MACOSX_DEPLOYMENT_TARGET=$(sw_vers -productVersion)'
+      if [ -x /opt/homebrew/opt/ruby/bin/ruby ]; then
+        echo /opt/homebrew/opt/ruby/bin/ruby
       else
-        echo 'export LIBRARY_PATH="" && export LD_LIBRARY_PATH="{{.ROOT_DIR}}/fragments/libs"'
+        command -v ruby
+      fi
+  SPINEL_BIN:
+    sh: |
+      if [ -n "${SPINEL:-}" ]; then
+        echo "$SPINEL"
+      elif command -v spinel >/dev/null 2>&1; then
+        command -v spinel
+      elif [ -x /Users/bob/repos/fizzy-spinel/spinel/bin/spinel ]; then
+        echo /Users/bob/repos/fizzy-spinel/spinel/bin/spinel
+      else
+        echo spinel
       fi
   EMCC_CONFIG:
     sh: |
@@ -23,14 +34,6 @@ vars:
       if [ -n "$llvm_bin" ] && [ -d "$llvm_bin" ]; then
         printf ' && export PATH="%s:$PATH"' "$llvm_bin"
       fi
-  SPEC_LINK_FLAGS: '--link-flags="-L{{.ROOT_DIR}}/fragments/libs"'
-  BUILD_LINK_FLAGS:
-    sh: |
-      if [ "$(uname -s)" = "Darwin" ]; then
-        echo '--link-flags="-L{{.ROOT_DIR}}/fragments/libs -Wl,-force_load,{{.ROOT_DIR}}/fragments/libs/libsorbet.a -Wl,-ld_classic"'
-      else
-        echo '--link-flags="-L{{.ROOT_DIR}}/fragments/libs -Wl,--whole-archive,{{.ROOT_DIR}}/fragments/libs/libsorbet.a,--no-whole-archive"'
-      fi
   COMPILER: '{{.ROOT_DIR}}/compiler/mochi'
   MOTESTPROJ: '{{.ROOT_DIR}}/compiler/motestproj'
   BUNDLE_DIR: '{{.ROOT_DIR}}/build_gvm'
@@ -43,28 +46,18 @@ tasks:
       - task --list
 
   build:
-    desc: Build the Crystal compiler binary
+    desc: Build the Ruby Spinel compiler binary
     sources:
-      - compiler/src/**/*.cr
+      - compiler/src/**/*.rb
+      - compiler/spinel/**/*.c
+      - compiler/scripts/build_spinel.rb
       - runtime/test/mochi_test_recorder.rb
       - e2e/mochi_test_runner.cjs
       - e2e/mochi_coverage.cjs
-      - compiler/shard.yml
-      - compiler/shard.lock
-      - fragments/**/*
     generates:
       - compiler/mochi
     cmds:
-      - |
-        set -e
-        {{.FRAG_CONFIG}}
-        cd compiler
-        time crystal build src/mochi.cr -Dstatic_sorbet -o mochi {{.BUILD_LINK_FLAGS}}
-        if [ "$(uname -s)" = "Darwin" ]; then
-          if otool -L mochi | grep -q '/usr/local/lib/libtree-sitter.0.27.dylib'; then
-            install_name_tool -change /usr/local/lib/libtree-sitter.0.27.dylib "{{.ROOT_DIR}}/fragments/libs/libtree-sitter.dylib" mochi
-          fi
-        fi
+      - 'SPINEL="{{.SPINEL_BIN}}" "{{.RUBY_BIN}}" compiler/scripts/build_spinel.rb --output "{{.COMPILER}}"'
 
   install:
     desc: Install the mochi command under ~/.local/bin
@@ -108,21 +101,12 @@ tasks:
       - ruby scripts/install_dev_test.rb
 
   specs:
-    desc: Run Crystal compiler specs
+    desc: Run Ruby compiler tests and Sorbet typecheck
     cmds:
+      - compiler/bin/srb tc
       - |
-        created=0
-        if [ "$(uname -s)" = "Darwin" ] && [ ! -e "fragments/libs/libtree-sitter.0.27.dylib" ]; then
-          ln -s libtree-sitter.dylib fragments/libs/libtree-sitter.0.27.dylib
-          created=1
-        fi
-        {{.FRAG_CONFIG}}
-        {{.EMCC_CONFIG}}
-        cd compiler
-        crystal spec {{.SPEC_LINK_FLAGS}}
-        status=$?
-        if [ "$created" -eq 1 ]; then rm -f ../fragments/libs/libtree-sitter.0.27.dylib; fi
-        exit $status
+        "{{.RUBY_BIN}}" -Icompiler/src -Icompiler/test \
+          -e 'Dir.glob("compiler/test/**/*_test.rb").sort.each { |f| require File.expand_path(f) }'
 
   lint:
     desc: Lint the explicit positive project inventory
@@ -131,7 +115,6 @@ tasks:
     cmds:
       - |
         set -e
-        {{.FRAG_CONFIG}}
         # Lint only tracked positive project fixtures. compiler/motestproj is a local
         # ignored scratch project and must not be required by the repository gate.
         # e2e/fixtures/feedback_review intentionally contains lint violations used
@@ -148,21 +131,21 @@ tasks:
     deps:
       - build
     cmds:
-      - '{{.FRAG_CONFIG}} && {{.COMPILER}} -i {{.MOTESTPROJ}} -o {{.BUNDLE_DIR}}'
+      - '{{.COMPILER}} -i {{.MOTESTPROJ}} -o {{.BUNDLE_DIR}}'
 
   typecheck:
     desc: Typecheck the motestproj components with Sorbet
     deps:
       - build
     cmds:
-      - '{{.FRAG_CONFIG}} && {{.COMPILER}} --typecheck -i {{.MOTESTPROJ}} -o {{.BUNDLE_DIR}}'
+      - '{{.COMPILER}} --typecheck -i {{.MOTESTPROJ}} -o {{.BUNDLE_DIR}}'
 
   dev:
     desc: Build motestproj and serve build_gvm on port 27490
     deps:
       - run
     cmds:
-      - '{{.FRAG_CONFIG}} && {{.COMPILER}} dev --config={{.ROOT_DIR}}/config/dev_server_config.json --root={{.BUNDLE_DIR}}'
+      - '{{.COMPILER}} dev --config={{.ROOT_DIR}}/config/dev_server_config.json --root={{.BUNDLE_DIR}}'
 
   e2e:
     desc: Run the explicit Cowboy application browser integration suite
@@ -311,4 +294,3 @@ tasks:
     desc: Regenerate the built-in battery sources
     cmds:
       - ruby scripts/fragments_generator.rb
-      - crystal tool format ./compiler/src/generated

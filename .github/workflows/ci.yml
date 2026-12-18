@@ -33,27 +33,12 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Install Zig
-        run: |
-          wget https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz
-          tar -xf zig-x86_64-linux-0.15.2.tar.xz
-          sudo mv zig-x86_64-linux-0.15.2 /usr/local/zig
-          echo "/usr/local/zig" >> $GITHUB_PATH
-
-      - name: Build libpftrace
-        run: cd fragments/vendor/libpftrace && zig build
-
-      - name: Install Crystal
-        uses: crystal-lang/install-crystal@v1
-        with:
-          crystal: latest
-
       - name: Setup Ruby
         uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '3.3'
+          ruby-version: '4.0'
           bundler-cache: true
-          working-directory: devground/components
+          working-directory: compiler
 
       - name: Build mruby host compiler
         run: |
@@ -90,38 +75,14 @@ jobs:
           goose run scripts/build_wasm.goose
           echo "MOCHI_GVM_DIR=$GITHUB_WORKSPACE/mochi-gvm" >> "$GITHUB_ENV"
 
-      - name: Install Crystal dependencies
-        run: cd compiler && shards install
-
       - name: Generate batteries (required files)
+        run: ruby scripts/fragments_generator.rb
+
+      - name: Run Ruby compiler typecheck and tests
         run: |
-          ruby scripts/fragments_generator.rb
-          crystal tool format ./compiler/src/generated
-
-      - name: Debug Libsorbet Dependencies
-        run: |
-          ls -l fragments/libs/libsorbet.so
-          ldd fragments/libs/libsorbet.so
-          echo "Checking spec files:"
-          ls -R compiler/spec
-
-      - name: Run Crystal Specs
-        run: |
-          cd compiler
-          mkdir -p test-results
-
-          echo "--- Running Specs (Verbose) ---"
-          crystal spec -v --junit_output test-results/output.xml --link-flags="-L$GITHUB_WORKSPACE/fragments/libs -Wl,-rpath,$GITHUB_WORKSPACE/fragments/libs"
-
-          echo "--- Checking for JUnit output ---"
-          ls -la test-results/ || echo "test-results directory not found"
-
-          if [ -f test-results/output.xml ]; then
-            echo "JUnit XML file created successfully"
-            head -20 test-results/output.xml
-          else
-            echo "WARNING: JUnit XML file was not created"
-          fi
+          compiler/bin/srb tc
+          ruby -Icompiler/src -Icompiler/test \
+            -e 'Dir.glob("compiler/test/**/*_test.rb").sort.each { |f| require File.expand_path(f) }'
         env:
           MOCHI_GVM_DIR: ${{ github.workspace }}/mochi-gvm
           MRBC: ${{ github.workspace }}/build_wasm/mruby/src/build/host/bin/mrbc
@@ -132,12 +93,8 @@ jobs:
       - name: Install Playwright browsers
         run: cd e2e && npx playwright install --with-deps
 
-      - name: Build Mochi compiler
-        run: |
-          cd compiler
-          crystal build src/mochi.cr -o mochi --link-flags="-L$GITHUB_WORKSPACE/fragments/libs -Wl,-rpath,$GITHUB_WORKSPACE/fragments/libs"
-        env:
-          LD_LIBRARY_PATH: ${{ github.workspace }}/fragments/libs
+      - name: Build Mochi compiler (Spinel)
+        run: ruby compiler/scripts/build_spinel.rb --output compiler/mochi
 
       - name: Lint positive Ruby projects
         run: |
@@ -145,15 +102,12 @@ jobs:
           ./compiler/mochi lint -i e2e/fixtures/ui_contracts
           ./compiler/mochi lint -i e2e/fixtures/framework_contracts
           ./compiler/mochi lint -i devground/components
-        env:
-          LD_LIBRARY_PATH: ${{ github.workspace }}/fragments/libs
 
       - name: Compile Mochi for E2E tests
         run: ./compiler/mochi -i devground/components -o build/ci-devground
         env:
           MO_INT_LOGS: false
           MO_INT_LOGS_LEVEL: INFO
-          LD_LIBRARY_PATH: ${{ github.workspace }}/fragments/libs
 
       - name: Run Playwright tests
         run: >-
@@ -181,9 +135,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-results
-          path: |
-            compiler/test-results/*.xml
-            e2e/test-results/*.xml
+          path: e2e/test-results/*.xml
 
       - name: Upload Playwright HTML report
         if: always()
@@ -191,13 +143,6 @@ jobs:
         with:
           name: playwright-report
           path: e2e/playwright-report/
-
-      - name: Publish Crystal Spec Report
-        uses: mikepenz/action-junit-report@v4
-        if: always()  # Run even if tests fail
-        with:
-          report_paths: compiler/test-results/*.xml
-          check_name: Crystal Spec Results
           detailed_summary: true
           include_passed: true
           fail_on_failure: true

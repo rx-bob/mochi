@@ -1,0 +1,40 @@
+GEM
+  remote: https://rubygems.org/
+  specs:
+    csv (3.3.7)
+    sorbet (0.6.13774)
+      sorbet-static (= 0.6.13774)
+    sorbet-runtime (0.6.13774)
+    sorbet-static (0.6.13774-aarch64-linux)
+    sorbet-static (0.6.13774-universal-darwin)
+    sorbet-static (0.6.13774-x86_64-linux)
+
+PLATFORMS
+  aarch64-linux
+  aarch64-linux-gnu
+  aarch64-linux-musl
+  arm64-darwin
+  universal-darwin
+  x86_64-darwin
+  x86_64-linux
+  x86_64-linux-gnu
+  x86_64-linux-musl
+
+DEPENDENCIES
+  csv
+  sorbet
+  sorbet-runtime
+
+CHECKSUMS
+  csv (3.3.7) sha256=15a3f16f6628da8664d455eb634e7f22031bcf53044923caf56975109e71b9f8
+  sorbet (0.6.13774) sha256=cd19d25d896c98c345f9e82ed1b74c27508f95fd4ef722f4548520252178c19d
+  sorbet-runtime (0.6.13774) sha256=f6fec0588525a3c8782fe5730c7260e9d7c011bfb0e49d56cabe250a19237044
+  sorbet-static (0.6.13774-aarch64-linux) sha256=b3008bc0aed19baa9256abebbf653faa3ebb13a02368f1146201b701fec5049a
+  sorbet-static (0.6.13774-universal-darwin) sha256=b77ec5caf40835576b3610424f6c3cb9fa08852f64c75e242c74b0b9f7078c3c
+  sorbet-static (0.6.13774-x86_64-linux) sha256=66043a719e11c683ed51cdc2d12d093b881328ff2171a86b49d040234db62d40
+
+RUBY VERSION
+  ruby 4.0.10
+
+BUNDLED WITH
+  4.1.0
