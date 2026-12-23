@@ -11,6 +11,7 @@ module Mochi
 
     sig { params(html: String).returns([String, T::Array[String]]) }
     def self.protect(html)
+      return [html, []] unless html.include?("{each ")
       roots = EachProcessor.roots(EachProcessor.extract_each_blocks(html))
       return [html, []] if roots.empty?
       result = html.dup

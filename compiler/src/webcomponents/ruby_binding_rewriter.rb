@@ -16,35 +16,40 @@ module Mochi
   class RubyBindingRewriter
     extend T::Sig
 
-    sig { params(ruby_code: String, class_name: String, manifest: T.untyped, methods: T::Hash[String, RubyDef]).returns(String) }
-    def self.rewrite(ruby_code, class_name, manifest, methods = {})
-      names = %w[html css].filter_map { |name| methods[name]&.name }
-      rewritten = TreeSitter::MethodBodyExtractor.remove_methods(ruby_code, class_name, names)
-      rewritten = AttributeHashGenerator.inject_methods_into_class(rewritten, class_name, manifest.attribute_hashes)
-      rewritten = AttributeMethodGenerator.inject_methods_into_class(rewritten, class_name, manifest.attribute_conditionals)
+    sig { params(ruby_code: String, class_name: String, manifest: T.untyped, methods: T::Hash[String, RubyDef], remove_templates: T::Boolean).returns(String) }
+    def self.rewrite(ruby_code, class_name, manifest, methods = {}, remove_templates = true)
+      rewritten = if remove_templates
+                    names = %w[html css].filter_map { |name| methods[name]&.name }
+                    TreeSitter::MethodBodyExtractor.remove_methods(ruby_code, class_name, names)
+                  else
+                    ruby_code
+                  end
       flattened = flatten_bindings(manifest.bindings)
-      rewritten = ConditionalMethodGenerator.inject_methods_into_class(rewritten, class_name, conditional_bindings_postorder(manifest.bindings))
+      conditionals = conditional_bindings_postorder(manifest.bindings).select { |binding| binding.kind == "cond" }
       rows = flattened.filter_map { |binding| binding.each_rows if binding.each_rows.is_a?(EachRowTemplate) }
-      rewritten = EachMethodGenerator.inject_methods_into_class(rewritten, class_name, rows, EventActionGenerator.required_arguments(methods))
-      rewritten = PropMethodGenerator.inject_methods_into_class(rewritten, class_name, manifest.props)
-      rewritten = ComponentEventMethodGenerator.inject_methods_into_class(rewritten, class_name, manifest.emits)
-      rewritten = inject_getters(rewritten, class_name, manifest.bindings)
+      arities = (rows.empty? && manifest.all_events.empty?) ? {} : EventActionGenerator.required_arguments(methods)
       actions = manifest.all_events.select { |event| !event.actions.empty? && !event.method_sym.start_with?("__mochi_each_") }
-      return rewritten if actions.empty?
-      arities = EventActionGenerator.required_arguments(methods)
-      generated = actions.map do |event|
-        "\n  def #{event.method_sym}(__event)\n#{EventActionGenerator.statements(event.actions, arities, "    ")}\n  end\n"
-      end.join
+
+      additions = +""
+      additions << manifest.attribute_hashes.map { |hash| AttributeHashGenerator.generate_method(hash) }.join("\n") unless manifest.attribute_hashes.empty?
+      additions << manifest.attribute_conditionals.map { |conditional| AttributeMethodGenerator.generate_method(conditional) }.join("\n") unless manifest.attribute_conditionals.empty?
+      additions << conditionals.map { |binding| ConditionalMethodGenerator.generate_method(binding) }.join("\n") unless conditionals.empty?
+      additions << EachMethodGenerator.generate_all_methods(rows, arities) unless rows.empty?
+      additions << PropMethodGenerator.generate_method(manifest.props) unless manifest.props.empty?
+      additions << ComponentEventMethodGenerator.generate_method unless manifest.emits.empty?
+      additions << build_getters(flattened) unless flattened.empty?
+      unless actions.empty?
+        additions << actions.map do |event|
+          "\n  def #{event.method_sym}(__event)\n#{EventActionGenerator.statements(event.actions, arities, "    ")}\n  end\n"
+        end.join
+      end
+      return rewritten if additions.empty?
       insertion = InjectUtils.find_class_end_line_start(rewritten, class_name)
-      insertion ? InjectUtils.insert_code(rewritten, insertion, generated) : rewritten
+      insertion ? InjectUtils.insert_code(rewritten, insertion, additions) : rewritten
     end
 
-    sig { params(ruby_code: String, class_name: String, bindings: T::Array[BindingDescriptor]).returns(String) }
-    def self.inject_getters(ruby_code, class_name, bindings)
-      all = flatten_bindings(bindings)
-      return ruby_code if all.empty?
-      insertion = InjectUtils.find_class_end_line_start(ruby_code, class_name)
-      return ruby_code unless insertion
+    sig { params(all: T::Array[BindingDescriptor]).returns(String) }
+    def self.build_getters(all)
       additions = []
       setters = Set.new
       all.each do |binding|
@@ -57,7 +62,16 @@ module Mochi
         key = binding.attr_name == "checked" ? "checked" : "value"
         additions << "\n  def #{setter}(event); #{expression} = event[:#{key}]; end\n"
       end
-      InjectUtils.insert_code(ruby_code, insertion, additions.join)
+      additions.join
+    end
+
+    sig { params(ruby_code: String, class_name: String, bindings: T::Array[BindingDescriptor]).returns(String) }
+    def self.inject_getters(ruby_code, class_name, bindings)
+      all = flatten_bindings(bindings)
+      return ruby_code if all.empty?
+      insertion = InjectUtils.find_class_end_line_start(ruby_code, class_name)
+      return ruby_code unless insertion
+      InjectUtils.insert_code(ruby_code, insertion, build_getters(all))
     end
 
     sig { params(binding: BindingDescriptor).returns(String) }

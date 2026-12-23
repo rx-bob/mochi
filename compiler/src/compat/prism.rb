@@ -98,6 +98,7 @@ else
       ffi_func :mochi_prism_comment_count, [:ptr], :int
       ffi_func :mochi_prism_comment_start_offset, [:ptr, :int], :int
       ffi_func :mochi_prism_comment_end_offset, [:ptr, :int], :int
+      ffi_func :mochi_prism_node_type_id, [:ptr], :int
       ffi_func :mochi_prism_node_type_name, [:ptr], :str
       ffi_func :mochi_prism_node_start_offset, [:ptr, :ptr], :int
       ffi_func :mochi_prism_node_end_offset, [:ptr, :ptr], :int
@@ -113,162 +114,20 @@ else
       ffi_func :mochi_prism_node_field, [:ptr, :int], :ptr
       ffi_func :mochi_prism_node_list_len, [:ptr, :int], :int
       ffi_func :mochi_prism_node_list_at, [:ptr, :int, :int], :ptr
+      ffi_func :mochi_prism_validate_supported_ruby, [:ptr], :str
+      ffi_func :mochi_prism_extract_imports, [:binstr, :size_t], :str
+      ffi_func :mochi_prism_extract_imports_from_tree, [:ptr], :str
+      ffi_func :mochi_prism_extract_symbols, [:binstr, :size_t], :str
+      ffi_func :mochi_prism_extract_imports_and_symbols, [:binstr, :size_t], :str
+      ffi_func :mochi_prism_extract_imports_and_symbols_from_tree, [:ptr], :str
+      ffi_func :mochi_prism_validate_expr, [:binstr, :size_t], :str
+      ffi_func :mochi_prism_gvm_prepare, [:binstr, :size_t], :str
+      ffi_func :mochi_prism_gvm_prepare_blanked, [:binstr, :size_t], :str
+      ffi_func :mochi_prism_find_class_end, [:binstr, :size_t, :str], :int
 
       def self.wrap_node(tree_ptr, node_ptr, source)
-        case Bridge.mochi_prism_node_type_name(node_ptr)
-        when "PM_ALIAS_GLOBAL_VARIABLE_NODE" then AliasGlobalVariableNode.new(tree_ptr, node_ptr, source)
-        when "PM_ALIAS_METHOD_NODE" then AliasMethodNode.new(tree_ptr, node_ptr, source)
-        when "PM_ALTERNATION_PATTERN_NODE" then AlternationPatternNode.new(tree_ptr, node_ptr, source)
-        when "PM_AND_NODE" then AndNode.new(tree_ptr, node_ptr, source)
-        when "PM_ARGUMENTS_NODE" then ArgumentsNode.new(tree_ptr, node_ptr, source)
-        when "PM_ARRAY_NODE" then ArrayNode.new(tree_ptr, node_ptr, source)
-        when "PM_ARRAY_PATTERN_NODE" then ArrayPatternNode.new(tree_ptr, node_ptr, source)
-        when "PM_ASSOC_NODE" then AssocNode.new(tree_ptr, node_ptr, source)
-        when "PM_ASSOC_SPLAT_NODE" then AssocSplatNode.new(tree_ptr, node_ptr, source)
-        when "PM_BACK_REFERENCE_READ_NODE" then BackReferenceReadNode.new(tree_ptr, node_ptr, source)
-        when "PM_BEGIN_NODE" then BeginNode.new(tree_ptr, node_ptr, source)
-        when "PM_BLOCK_ARGUMENT_NODE" then BlockArgumentNode.new(tree_ptr, node_ptr, source)
-        when "PM_BLOCK_LOCAL_VARIABLE_NODE" then BlockLocalVariableNode.new(tree_ptr, node_ptr, source)
-        when "PM_BLOCK_NODE" then BlockNode.new(tree_ptr, node_ptr, source)
-        when "PM_BLOCK_PARAMETERS_NODE" then BlockParametersNode.new(tree_ptr, node_ptr, source)
-        when "PM_BLOCK_PARAMETER_NODE" then BlockParameterNode.new(tree_ptr, node_ptr, source)
-        when "PM_BREAK_NODE" then BreakNode.new(tree_ptr, node_ptr, source)
-        when "PM_CALL_AND_WRITE_NODE" then CallAndWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_CALL_NODE" then CallNode.new(tree_ptr, node_ptr, source)
-        when "PM_CALL_OPERATOR_WRITE_NODE" then CallOperatorWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_CALL_OR_WRITE_NODE" then CallOrWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_CALL_TARGET_NODE" then CallTargetNode.new(tree_ptr, node_ptr, source)
-        when "PM_CAPTURE_PATTERN_NODE" then CapturePatternNode.new(tree_ptr, node_ptr, source)
-        when "PM_CASE_MATCH_NODE" then CaseMatchNode.new(tree_ptr, node_ptr, source)
-        when "PM_CASE_NODE" then CaseNode.new(tree_ptr, node_ptr, source)
-        when "PM_CLASS_NODE" then ClassNode.new(tree_ptr, node_ptr, source)
-        when "PM_CLASS_VARIABLE_AND_WRITE_NODE" then ClassVariableAndWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_CLASS_VARIABLE_OPERATOR_WRITE_NODE" then ClassVariableOperatorWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_CLASS_VARIABLE_OR_WRITE_NODE" then ClassVariableOrWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_CLASS_VARIABLE_READ_NODE" then ClassVariableReadNode.new(tree_ptr, node_ptr, source)
-        when "PM_CLASS_VARIABLE_TARGET_NODE" then ClassVariableTargetNode.new(tree_ptr, node_ptr, source)
-        when "PM_CLASS_VARIABLE_WRITE_NODE" then ClassVariableWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_CONSTANT_AND_WRITE_NODE" then ConstantAndWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_CONSTANT_OPERATOR_WRITE_NODE" then ConstantOperatorWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_CONSTANT_OR_WRITE_NODE" then ConstantOrWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_CONSTANT_PATH_AND_WRITE_NODE" then ConstantPathAndWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_CONSTANT_PATH_NODE" then ConstantPathNode.new(tree_ptr, node_ptr, source)
-        when "PM_CONSTANT_PATH_OPERATOR_WRITE_NODE" then ConstantPathOperatorWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_CONSTANT_PATH_OR_WRITE_NODE" then ConstantPathOrWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_CONSTANT_PATH_TARGET_NODE" then ConstantPathTargetNode.new(tree_ptr, node_ptr, source)
-        when "PM_CONSTANT_PATH_WRITE_NODE" then ConstantPathWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_CONSTANT_READ_NODE" then ConstantReadNode.new(tree_ptr, node_ptr, source)
-        when "PM_CONSTANT_TARGET_NODE" then ConstantTargetNode.new(tree_ptr, node_ptr, source)
-        when "PM_CONSTANT_WRITE_NODE" then ConstantWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_DEFINED_NODE" then DefinedNode.new(tree_ptr, node_ptr, source)
-        when "PM_DEF_NODE" then DefNode.new(tree_ptr, node_ptr, source)
-        when "PM_ELSE_NODE" then ElseNode.new(tree_ptr, node_ptr, source)
-        when "PM_EMBEDDED_STATEMENTS_NODE" then EmbeddedStatementsNode.new(tree_ptr, node_ptr, source)
-        when "PM_EMBEDDED_VARIABLE_NODE" then EmbeddedVariableNode.new(tree_ptr, node_ptr, source)
-        when "PM_ENSURE_NODE" then EnsureNode.new(tree_ptr, node_ptr, source)
-        when "PM_FALSE_NODE" then FalseNode.new(tree_ptr, node_ptr, source)
-        when "PM_FIND_PATTERN_NODE" then FindPatternNode.new(tree_ptr, node_ptr, source)
-        when "PM_FLIP_FLOP_NODE" then FlipFlopNode.new(tree_ptr, node_ptr, source)
-        when "PM_FLOAT_NODE" then FloatNode.new(tree_ptr, node_ptr, source)
-        when "PM_FORWARDING_ARGUMENTS_NODE" then ForwardingArgumentsNode.new(tree_ptr, node_ptr, source)
-        when "PM_FORWARDING_PARAMETER_NODE" then ForwardingParameterNode.new(tree_ptr, node_ptr, source)
-        when "PM_FORWARDING_SUPER_NODE" then ForwardingSuperNode.new(tree_ptr, node_ptr, source)
-        when "PM_FOR_NODE" then ForNode.new(tree_ptr, node_ptr, source)
-        when "PM_GLOBAL_VARIABLE_AND_WRITE_NODE" then GlobalVariableAndWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_GLOBAL_VARIABLE_OPERATOR_WRITE_NODE" then GlobalVariableOperatorWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_GLOBAL_VARIABLE_OR_WRITE_NODE" then GlobalVariableOrWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_GLOBAL_VARIABLE_READ_NODE" then GlobalVariableReadNode.new(tree_ptr, node_ptr, source)
-        when "PM_GLOBAL_VARIABLE_TARGET_NODE" then GlobalVariableTargetNode.new(tree_ptr, node_ptr, source)
-        when "PM_GLOBAL_VARIABLE_WRITE_NODE" then GlobalVariableWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_HASH_NODE" then HashNode.new(tree_ptr, node_ptr, source)
-        when "PM_HASH_PATTERN_NODE" then HashPatternNode.new(tree_ptr, node_ptr, source)
-        when "PM_IF_NODE" then IfNode.new(tree_ptr, node_ptr, source)
-        when "PM_IMAGINARY_NODE" then ImaginaryNode.new(tree_ptr, node_ptr, source)
-        when "PM_IMPLICIT_NODE" then ImplicitNode.new(tree_ptr, node_ptr, source)
-        when "PM_IMPLICIT_REST_NODE" then ImplicitRestNode.new(tree_ptr, node_ptr, source)
-        when "PM_INDEX_AND_WRITE_NODE" then IndexAndWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_INDEX_OPERATOR_WRITE_NODE" then IndexOperatorWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_INDEX_OR_WRITE_NODE" then IndexOrWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_INDEX_TARGET_NODE" then IndexTargetNode.new(tree_ptr, node_ptr, source)
-        when "PM_INSTANCE_VARIABLE_AND_WRITE_NODE" then InstanceVariableAndWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_INSTANCE_VARIABLE_OPERATOR_WRITE_NODE" then InstanceVariableOperatorWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_INSTANCE_VARIABLE_OR_WRITE_NODE" then InstanceVariableOrWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_INSTANCE_VARIABLE_READ_NODE" then InstanceVariableReadNode.new(tree_ptr, node_ptr, source)
-        when "PM_INSTANCE_VARIABLE_TARGET_NODE" then InstanceVariableTargetNode.new(tree_ptr, node_ptr, source)
-        when "PM_INSTANCE_VARIABLE_WRITE_NODE" then InstanceVariableWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_INTEGER_NODE" then IntegerNode.new(tree_ptr, node_ptr, source)
-        when "PM_INTERPOLATED_MATCH_LAST_LINE_NODE" then InterpolatedMatchLastLineNode.new(tree_ptr, node_ptr, source)
-        when "PM_INTERPOLATED_REGULAR_EXPRESSION_NODE" then InterpolatedRegularExpressionNode.new(tree_ptr, node_ptr, source)
-        when "PM_INTERPOLATED_STRING_NODE" then InterpolatedStringNode.new(tree_ptr, node_ptr, source)
-        when "PM_INTERPOLATED_SYMBOL_NODE" then InterpolatedSymbolNode.new(tree_ptr, node_ptr, source)
-        when "PM_INTERPOLATED_X_STRING_NODE" then InterpolatedXStringNode.new(tree_ptr, node_ptr, source)
-        when "PM_IN_NODE" then InNode.new(tree_ptr, node_ptr, source)
-        when "PM_IT_LOCAL_VARIABLE_READ_NODE" then ItLocalVariableReadNode.new(tree_ptr, node_ptr, source)
-        when "PM_IT_PARAMETERS_NODE" then ItParametersNode.new(tree_ptr, node_ptr, source)
-        when "PM_KEYWORD_HASH_NODE" then KeywordHashNode.new(tree_ptr, node_ptr, source)
-        when "PM_KEYWORD_REST_PARAMETER_NODE" then KeywordRestParameterNode.new(tree_ptr, node_ptr, source)
-        when "PM_LAMBDA_NODE" then LambdaNode.new(tree_ptr, node_ptr, source)
-        when "PM_LOCAL_VARIABLE_AND_WRITE_NODE" then LocalVariableAndWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_LOCAL_VARIABLE_OPERATOR_WRITE_NODE" then LocalVariableOperatorWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_LOCAL_VARIABLE_OR_WRITE_NODE" then LocalVariableOrWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_LOCAL_VARIABLE_READ_NODE" then LocalVariableReadNode.new(tree_ptr, node_ptr, source)
-        when "PM_LOCAL_VARIABLE_TARGET_NODE" then LocalVariableTargetNode.new(tree_ptr, node_ptr, source)
-        when "PM_LOCAL_VARIABLE_WRITE_NODE" then LocalVariableWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_MATCH_LAST_LINE_NODE" then MatchLastLineNode.new(tree_ptr, node_ptr, source)
-        when "PM_MATCH_PREDICATE_NODE" then MatchPredicateNode.new(tree_ptr, node_ptr, source)
-        when "PM_MATCH_REQUIRED_NODE" then MatchRequiredNode.new(tree_ptr, node_ptr, source)
-        when "PM_MATCH_WRITE_NODE" then MatchWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_MISSING_NODE" then MissingNode.new(tree_ptr, node_ptr, source)
-        when "PM_MODULE_NODE" then ModuleNode.new(tree_ptr, node_ptr, source)
-        when "PM_MULTI_TARGET_NODE" then MultiTargetNode.new(tree_ptr, node_ptr, source)
-        when "PM_MULTI_WRITE_NODE" then MultiWriteNode.new(tree_ptr, node_ptr, source)
-        when "PM_NEXT_NODE" then NextNode.new(tree_ptr, node_ptr, source)
-        when "PM_NIL_NODE" then NilNode.new(tree_ptr, node_ptr, source)
-        when "PM_NO_KEYWORDS_PARAMETER_NODE" then NoKeywordsParameterNode.new(tree_ptr, node_ptr, source)
-        when "PM_NUMBERED_PARAMETERS_NODE" then NumberedParametersNode.new(tree_ptr, node_ptr, source)
-        when "PM_NUMBERED_REFERENCE_READ_NODE" then NumberedReferenceReadNode.new(tree_ptr, node_ptr, source)
-        when "PM_OPTIONAL_KEYWORD_PARAMETER_NODE" then OptionalKeywordParameterNode.new(tree_ptr, node_ptr, source)
-        when "PM_OPTIONAL_PARAMETER_NODE" then OptionalParameterNode.new(tree_ptr, node_ptr, source)
-        when "PM_OR_NODE" then OrNode.new(tree_ptr, node_ptr, source)
-        when "PM_PARAMETERS_NODE" then ParametersNode.new(tree_ptr, node_ptr, source)
-        when "PM_PARENTHESES_NODE" then ParenthesesNode.new(tree_ptr, node_ptr, source)
-        when "PM_PINNED_EXPRESSION_NODE" then PinnedExpressionNode.new(tree_ptr, node_ptr, source)
-        when "PM_PINNED_VARIABLE_NODE" then PinnedVariableNode.new(tree_ptr, node_ptr, source)
-        when "PM_POST_EXECUTION_NODE" then PostExecutionNode.new(tree_ptr, node_ptr, source)
-        when "PM_PRE_EXECUTION_NODE" then PreExecutionNode.new(tree_ptr, node_ptr, source)
-        when "PM_PROGRAM_NODE" then ProgramNode.new(tree_ptr, node_ptr, source)
-        when "PM_RANGE_NODE" then RangeNode.new(tree_ptr, node_ptr, source)
-        when "PM_RATIONAL_NODE" then RationalNode.new(tree_ptr, node_ptr, source)
-        when "PM_REDO_NODE" then RedoNode.new(tree_ptr, node_ptr, source)
-        when "PM_REGULAR_EXPRESSION_NODE" then RegularExpressionNode.new(tree_ptr, node_ptr, source)
-        when "PM_REQUIRED_KEYWORD_PARAMETER_NODE" then RequiredKeywordParameterNode.new(tree_ptr, node_ptr, source)
-        when "PM_REQUIRED_PARAMETER_NODE" then RequiredParameterNode.new(tree_ptr, node_ptr, source)
-        when "PM_RESCUE_MODIFIER_NODE" then RescueModifierNode.new(tree_ptr, node_ptr, source)
-        when "PM_RESCUE_NODE" then RescueNode.new(tree_ptr, node_ptr, source)
-        when "PM_REST_PARAMETER_NODE" then RestParameterNode.new(tree_ptr, node_ptr, source)
-        when "PM_RETRY_NODE" then RetryNode.new(tree_ptr, node_ptr, source)
-        when "PM_RETURN_NODE" then ReturnNode.new(tree_ptr, node_ptr, source)
-        when "PM_SELF_NODE" then SelfNode.new(tree_ptr, node_ptr, source)
-        when "PM_SHAREABLE_CONSTANT_NODE" then ShareableConstantNode.new(tree_ptr, node_ptr, source)
-        when "PM_SINGLETON_CLASS_NODE" then SingletonClassNode.new(tree_ptr, node_ptr, source)
-        when "PM_SOURCE_ENCODING_NODE" then SourceEncodingNode.new(tree_ptr, node_ptr, source)
-        when "PM_SOURCE_FILE_NODE" then SourceFileNode.new(tree_ptr, node_ptr, source)
-        when "PM_SOURCE_LINE_NODE" then SourceLineNode.new(tree_ptr, node_ptr, source)
-        when "PM_SPLAT_NODE" then SplatNode.new(tree_ptr, node_ptr, source)
-        when "PM_STATEMENTS_NODE" then StatementsNode.new(tree_ptr, node_ptr, source)
-        when "PM_STRING_NODE" then StringNode.new(tree_ptr, node_ptr, source)
-        when "PM_SUPER_NODE" then SuperNode.new(tree_ptr, node_ptr, source)
-        when "PM_SYMBOL_NODE" then SymbolNode.new(tree_ptr, node_ptr, source)
-        when "PM_TRUE_NODE" then TrueNode.new(tree_ptr, node_ptr, source)
-        when "PM_UNDEF_NODE" then UndefNode.new(tree_ptr, node_ptr, source)
-        when "PM_UNLESS_NODE" then UnlessNode.new(tree_ptr, node_ptr, source)
-        when "PM_UNTIL_NODE" then UntilNode.new(tree_ptr, node_ptr, source)
-        when "PM_WHEN_NODE" then WhenNode.new(tree_ptr, node_ptr, source)
-        when "PM_WHILE_NODE" then WhileNode.new(tree_ptr, node_ptr, source)
-        when "PM_X_STRING_NODE" then XStringNode.new(tree_ptr, node_ptr, source)
-        when "PM_YIELD_NODE" then YieldNode.new(tree_ptr, node_ptr, source)
-        else Node.new(tree_ptr, node_ptr, source)
-        end
+        klass = Prism::NODE_CLASSES[Bridge.mochi_prism_node_type_id(node_ptr)]
+        klass ? klass.new(tree_ptr, node_ptr, source) : Node.new(tree_ptr, node_ptr, source)
       end
     end
 
@@ -309,6 +168,10 @@ else
 
     class ParseResult
       attr_reader :value, :errors, :comments
+
+      def raw_tree_ptr
+        @tree_ptr
+      end
 
       def initialize(tree_ptr, source)
         @tree_ptr = tree_ptr
@@ -695,6 +558,35 @@ else
     class WhileNode < Node; end
     class XStringNode < Node; end
     class YieldNode < Node; end
+
+    NODE_CLASSES = [
+      nil, AliasGlobalVariableNode, AliasMethodNode, AlternationPatternNode, AndNode, ArgumentsNode,
+      ArrayNode, ArrayPatternNode, AssocNode, AssocSplatNode, BackReferenceReadNode, BeginNode,
+      BlockArgumentNode, BlockLocalVariableNode, BlockNode, BlockParameterNode, BlockParametersNode, BreakNode,
+      CallAndWriteNode, CallNode, CallOperatorWriteNode, CallOrWriteNode, CallTargetNode, CapturePatternNode,
+      CaseMatchNode, CaseNode, ClassNode, ClassVariableAndWriteNode, ClassVariableOperatorWriteNode, ClassVariableOrWriteNode,
+      ClassVariableReadNode, ClassVariableTargetNode, ClassVariableWriteNode, ConstantAndWriteNode, ConstantOperatorWriteNode, ConstantOrWriteNode,
+      ConstantPathAndWriteNode, ConstantPathNode, ConstantPathOperatorWriteNode, ConstantPathOrWriteNode, ConstantPathTargetNode, ConstantPathWriteNode,
+      ConstantReadNode, ConstantTargetNode, ConstantWriteNode, DefNode, DefinedNode, ElseNode,
+      EmbeddedStatementsNode, EmbeddedVariableNode, EnsureNode, FalseNode, FindPatternNode, FlipFlopNode,
+      FloatNode, ForNode, ForwardingArgumentsNode, ForwardingParameterNode, ForwardingSuperNode, GlobalVariableAndWriteNode,
+      GlobalVariableOperatorWriteNode, GlobalVariableOrWriteNode, GlobalVariableReadNode, GlobalVariableTargetNode, GlobalVariableWriteNode, HashNode,
+      HashPatternNode, IfNode, ImaginaryNode, ImplicitNode, ImplicitRestNode, InNode,
+      IndexAndWriteNode, IndexOperatorWriteNode, IndexOrWriteNode, IndexTargetNode, InstanceVariableAndWriteNode, InstanceVariableOperatorWriteNode,
+      InstanceVariableOrWriteNode, InstanceVariableReadNode, InstanceVariableTargetNode, InstanceVariableWriteNode, IntegerNode, InterpolatedMatchLastLineNode,
+      InterpolatedRegularExpressionNode, InterpolatedStringNode, InterpolatedSymbolNode, InterpolatedXStringNode, ItLocalVariableReadNode, ItParametersNode,
+      KeywordHashNode, KeywordRestParameterNode, LambdaNode, LocalVariableAndWriteNode, LocalVariableOperatorWriteNode, LocalVariableOrWriteNode,
+      LocalVariableReadNode, LocalVariableTargetNode, LocalVariableWriteNode, MatchLastLineNode, MatchPredicateNode, MatchRequiredNode,
+      MatchWriteNode, MissingNode, ModuleNode, MultiTargetNode, MultiWriteNode, NextNode,
+      NilNode, NoKeywordsParameterNode, NumberedParametersNode, NumberedReferenceReadNode, OptionalKeywordParameterNode, OptionalParameterNode,
+      OrNode, ParametersNode, ParenthesesNode, PinnedExpressionNode, PinnedVariableNode, PostExecutionNode,
+      PreExecutionNode, ProgramNode, RangeNode, RationalNode, RedoNode, RegularExpressionNode,
+      RequiredKeywordParameterNode, RequiredParameterNode, RescueModifierNode, RescueNode, RestParameterNode, RetryNode,
+      ReturnNode, SelfNode, ShareableConstantNode, SingletonClassNode, SourceEncodingNode, SourceFileNode,
+      SourceLineNode, SplatNode, StatementsNode, StringNode, SuperNode, SymbolNode,
+      TrueNode, UndefNode, UnlessNode, UntilNode, WhenNode, WhileNode,
+      XStringNode, YieldNode
+    ].freeze
 
     def self.parse(source)
       src = source.to_s

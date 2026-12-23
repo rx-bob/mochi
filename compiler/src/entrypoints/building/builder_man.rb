@@ -4,6 +4,7 @@ require "sorbet-runtime"
 require "fileutils"
 require "securerandom"
 require "tmpdir"
+require_relative "../../html/goose_html"
 
 module Mochi
   # Owns one isolated, deterministic copy of the user's build inputs.
@@ -18,8 +19,8 @@ module Mochi
     sig { returns(String) }
     attr_reader :workspace_dir, :input_dir, :build_id
 
-    sig { params(input_dir: String, output_dir: T.nilable(String)).void }
-    def initialize(input_dir, output_dir = nil)
+    sig { params(input_dir: String, output_dir: T.nilable(String), in_place: T::Boolean).void }
+    def initialize(input_dir, output_dir = nil, in_place: false)
       expanded_input = File.expand_path(input_dir)
       raise "Input directory does not exist: #{input_dir}" unless Dir.exist?(expanded_input)
       raise "Input directory cannot be a symlink: #{input_dir}" if File.symlink?(expanded_input)
@@ -27,7 +28,8 @@ module Mochi
       @input_dir = T.let(File.realpath(expanded_input), String)
       @excluded_path = T.let(output_dir && BuildPath.canonical(output_dir), T.nilable(String))
       @build_id = T.let(SecureRandom.hex(16), String)
-      @workspace_dir = T.let(self.class.create_workspace, String)
+      @in_place = T.let(in_place, T::Boolean)
+      @workspace_dir = T.let(in_place ? @input_dir : self.class.create_workspace, String)
       @cleaned = T.let(false, T::Boolean)
       @staged_sources = T.let({}, T::Hash[String, String])
     end
@@ -58,7 +60,7 @@ module Mochi
 
     sig { returns(String) }
     def pre_tp_dir
-      File.join(@workspace_dir, "pre_tp")
+      @in_place ? @input_dir : File.join(@workspace_dir, "pre_tp")
     end
 
     sig { returns(T::Array[String]) }
@@ -76,9 +78,9 @@ module Mochi
       @staged_sources
     end
 
-    sig { params(path: String, source: String).void }
-    def register_generated_ruby_source(path, source)
-      File.write(path, source)
+    sig { params(path: String, source: String, write_file: T::Boolean).void }
+    def register_generated_ruby_source(path, source, write_file: true)
+      File.write(path, source) if write_file
       @staged_sources[File.expand_path(path)] = source
     end
 
@@ -87,13 +89,47 @@ module Mochi
       @staged_sources.values.join("\n")
     end
 
-    sig { void }
-    def copy_ruby_code_to_pre_tp
-      FileUtils.mkdir_p(pre_tp_dir)
+    sig { params(needle: String).returns(T::Boolean) }
+    def staged_ruby_includes?(needle)
+      @staged_sources.each_value do |source|
+        return true if source.include?(needle)
+      end
+      false
+    end
+
+    sig { params(pattern: Regexp).returns(T::Boolean) }
+    def staged_ruby_matches?(pattern)
+      @staged_sources.each_value do |source|
+        return true if pattern.match?(source)
+      end
+      false
+    end
+
+    sig { params(write_ruby_files: T::Boolean).void }
+    def copy_ruby_code_to_pre_tp(write_ruby_files: true)
+      FileUtils.mkdir_p(pre_tp_dir) unless @in_place
       source = File.join(@input_dir, "lib")
       return unless Dir.exist?(source)
 
-      copy_required_sources(source, File.join(pre_tp_dir, "lib"))
+      if RUBY_ENGINE == "spinel" && !write_ruby_files && @in_place
+        pairs = T.let([], T::Array[[String, String]])
+        collect_ruby_paths(source, File.join(pre_tp_dir, "lib"), pairs)
+        FileOpsBridge.mochi_read_files_batch_reset
+        pairs.each { |src_path, _dst_path| FileOpsBridge.mochi_read_files_batch_add(src_path) }
+        FileOpsBridge.mochi_read_files_batch_run(4)
+        pairs.each_with_index do |(src_path, dst_path), idx|
+          content = if FileOpsBridge.mochi_read_files_batch_ok(idx) == 1
+                      FileOpsBridge.mochi_read_files_batch_get(idx)
+                    else
+                      File.read(src_path)
+                    end
+          @staged_sources[File.expand_path(dst_path)] = content
+        end
+        FileOpsBridge.mochi_read_files_batch_reset
+        return
+      end
+
+      copy_required_sources(source, File.join(pre_tp_dir, "lib"), write_ruby_files: write_ruby_files)
     end
 
     sig { void }
@@ -104,7 +140,7 @@ module Mochi
 
     sig { void }
     def cleanup
-      return if @cleaned
+      return if @cleaned || @in_place
 
       FileUtils.rm_rf(@workspace_dir)
       @cleaned = true
@@ -129,8 +165,8 @@ module Mochi
       end
     end
 
-    sig { params(source: String, destination: String).void }
-    def copy_required_sources(source, destination)
+    sig { params(source: String, destination: String, pairs: T::Array[[String, String]]).void }
+    def collect_ruby_paths(source, destination, pairs)
       Dir.children(source).each do |entry|
         source_path = File.join(source, entry)
         next if @excluded_path && BuildPath.within?(@excluded_path, source_path)
@@ -138,16 +174,42 @@ module Mochi
         if File.symlink?(source_path)
           raise "Build input contains a symlink; remove it or copy the target into the project: #{source_path}"
         elsif File.directory?(source_path)
-          copy_required_sources(source_path, File.join(destination, entry))
+          collect_ruby_paths(source_path, File.join(destination, entry), pairs)
+        elsif File.file?(source_path) && File.extname(entry).downcase == ".rb"
+          pairs << [source_path, File.join(destination, entry)]
+        end
+      end
+    end
+
+    sig { params(source: String, destination: String, write_ruby_files: T::Boolean).void }
+    def copy_required_sources(source, destination, write_ruby_files: true)
+      Dir.children(source).each do |entry|
+        source_path = File.join(source, entry)
+        next if @excluded_path && BuildPath.within?(@excluded_path, source_path)
+
+        if File.symlink?(source_path)
+          raise "Build input contains a symlink; remove it or copy the target into the project: #{source_path}"
+        elsif File.directory?(source_path)
+          copy_required_sources(source_path, File.join(destination, entry), write_ruby_files: write_ruby_files)
         elsif File.file?(source_path) && STAGED_SOURCE_EXTENSIONS.include?(File.extname(entry).downcase)
-          FileUtils.mkdir_p(destination)
           staged_path = File.join(destination, entry)
           if File.extname(entry).downcase == ".rb"
             content = File.read(source_path)
-            File.write(staged_path, content)
+            if write_ruby_files
+              FileUtils.mkdir_p(destination)
+              File.write(staged_path, content)
+            end
             @staged_sources[File.expand_path(staged_path)] = content
           else
-            FileUtils.cp(source_path, staged_path)
+            unless @in_place
+              FileUtils.mkdir_p(destination)
+              if RUBY_ENGINE == "spinel"
+                rc = FileOpsBridge.mochi_clone_file(source_path, staged_path)
+                FileUtils.cp(source_path, staged_path) if rc != 0
+              else
+                FileUtils.cp(source_path, staged_path)
+              end
+            end
           end
         end
       end

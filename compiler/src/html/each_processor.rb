@@ -73,38 +73,59 @@ module Mochi
       stack = T.let([], T::Array[T::Hash[Symbol, T.untyped]])
       block_stack = T.let([], T::Array[T::Boolean])
       next_id = id_start
-      pos = 0
-      while pos < html.length
-        brace = html.index("{", pos)
+      html_b = html.b
+      ascii = html.ascii_only?
+      byte_pos = 0
+      char_pos = 0
+      html_bytes = html.bytesize
+      while byte_pos < html_bytes
+        brace = html_b.index("{", byte_pos)
         break unless brace
-        pos = brace
-        tail = html[pos..].to_s
-        byte_pos = TemplateExpressionParser.char_to_byte(html, pos)
-        if tail.start_with?(EACH_TOKEN)
+        char_pos = ascii ? brace : char_pos + html.byteslice(byte_pos, brace - byte_pos).to_s.length
+        byte_pos = brace
+        prefix = html.byteslice(byte_pos, 8).to_s
+        if prefix.start_with?(EACH_TOKEN)
           ending = TemplateExpressionParser.matching_brace(html, byte_pos)
           break unless ending
-          content_start = TemplateExpressionParser.byte_to_char(html, ending) + 1
+          content_start_byte = ending + 1
+          content_start_char = ascii ? content_start_byte : char_pos + html.byteslice(byte_pos, content_start_byte - byte_pos).to_s.length
           loop_def = extract_loop_definition(html.byteslice(byte_pos + EACH_TOKEN.bytesize, [ending - (byte_pos + EACH_TOKEN.bytesize), 0].max).to_s.strip)
           if loop_def
-            stack << {loop_def: loop_def, start_pos: pos, content_start: content_start, id: next_id}
+            stack << {loop_def: loop_def, start_pos: char_pos, content_start: content_start_char, content_start_byte: content_start_byte, id: next_id}
             block_stack << true
             next_id += 1
           end
-          pos = content_start
-        elsif control_token?(tail)
+          byte_pos = content_start_byte
+          char_pos = content_start_char
+        elsif control_token?(prefix)
           block_stack << false
-          pos = TemplateExpressionParser.after_placeholder(html, pos)
-        elsif tail.start_with?(END_TOKEN)
+          ending = TemplateExpressionParser.matching_brace(html, byte_pos)
+          next_byte = ending ? ending + 1 : byte_pos + 1
+          char_pos = ascii ? next_byte : char_pos + html.byteslice(byte_pos, next_byte - byte_pos).to_s.length
+          byte_pos = next_byte
+        elsif prefix.start_with?(END_TOKEN)
           unless block_stack.empty?
             closes_each = block_stack.pop
             if closes_each && !stack.empty?
               frame = T.must(stack.pop)
-              result << EachBlock.new(loop_def: T.cast(frame[:loop_def], EachLoopDef), content: html[T.cast(frame[:content_start], Integer)...pos].to_s, start_pos: T.cast(frame[:start_pos], Integer), end_pos: pos + END_TOKEN.length, content_start_pos: T.cast(frame[:content_start], Integer), id: T.cast(frame[:id], Integer))
+              cs_byte = T.cast(frame[:content_start_byte], Integer)
+              result << EachBlock.new(
+                loop_def: T.cast(frame[:loop_def], EachLoopDef),
+                content: html.byteslice(cs_byte, [byte_pos - cs_byte, 0].max).to_s,
+                start_pos: T.cast(frame[:start_pos], Integer),
+                end_pos: char_pos + END_TOKEN.length,
+                content_start_pos: T.cast(frame[:content_start], Integer),
+                id: T.cast(frame[:id], Integer)
+              )
             end
           end
-          pos += END_TOKEN.length
+          byte_pos += END_TOKEN.bytesize
+          char_pos += END_TOKEN.length
         else
-          pos = TemplateExpressionParser.after_placeholder(html, pos)
+          ending = TemplateExpressionParser.matching_brace(html, byte_pos)
+          next_byte = ending ? ending + 1 : byte_pos + 1
+          char_pos = ascii ? next_byte : char_pos + html.byteslice(byte_pos, next_byte - byte_pos).to_s.length
+          byte_pos = next_byte
         end
       end
       link_nested_blocks(result)

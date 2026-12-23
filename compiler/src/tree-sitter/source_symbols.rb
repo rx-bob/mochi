@@ -32,13 +32,38 @@ module Mochi
 
       sig { params(source: String).returns(SourceSymbols) }
       def self.extract(source)
+        exports = Set.new
+        references = Set.new
+        method_calls = Set.new
+        if RUBY_ENGINE == "spinel"
+          raw = Prism::Bridge.mochi_prism_extract_symbols(source, source.bytesize)
+          lines = raw.split("\n")
+          i = 0
+          while i < lines.length
+            line = lines[i]
+            i += 1
+            next if line.nil? || line.bytesize < 3
+            kind = line.getbyte(0)
+            name = line.byteslice(2, line.bytesize - 2)
+            next if name.nil? || name.empty?
+            if kind == 69 # 'E'
+              exports.add(name)
+            elsif kind == 82 # 'R'
+              references.add(name)
+            elsif kind == 77 # 'M'
+              method_calls.add(name)
+            end
+          end
+          return SourceSymbols.new(
+            exports: exports.to_a.sort,
+            references: references.to_a.sort,
+            method_calls: method_calls.to_a.sort
+          )
+        end
         parser = RubyParser.new
         tree = parser.parse(source)
         root = tree.root_node
 
-        exports = Set.new
-        references = Set.new
-        method_calls = Set.new
         collect_exports(root, exports, "")
         collect(root, exports, references, method_calls, "")
         tree.close

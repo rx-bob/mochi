@@ -3,6 +3,7 @@
 require "sorbet-runtime"
 require "set"
 require_relative "../tree-sitter/ruby_parser"
+require_relative "goose_html"
 
 module Mochi
   class TemplateSourceSpan
@@ -25,11 +26,30 @@ module Mochi
       new(file: file, line: start_line, column: start_column, end_line: end_line, end_column: end_column, length: source.byteslice(start_byte, slice_len).to_s.length)
     end
 
+    sig { params(line_starts: T::Array[Integer], source: String, file: String, start_byte: Integer, end_byte: Integer).returns(TemplateSourceSpan) }
+    def self.from_offsets_indexed(line_starts, source, file, start_byte, end_byte)
+      start_line, start_column = position_indexed(line_starts, source.bytesize, start_byte)
+      end_line, end_column = position_indexed(line_starts, source.bytesize, end_byte)
+      slice_len = [end_byte - start_byte, 0].max
+      new(file: file, line: start_line, column: start_column, end_line: end_line, end_column: end_column, length: source.byteslice(start_byte, slice_len).to_s.length)
+    end
+
+    sig { params(line_starts: T::Array[Integer], size: Integer, byte_offset: Integer).returns([Integer, Integer]) }
+    def self.position_indexed(line_starts, size, byte_offset)
+      clamped = byte_offset.clamp(0, size)
+      upper = line_starts.bsearch_index { |start| start > clamped }
+      row = upper ? upper - 1 : line_starts.length - 1
+      [row + 1, clamped - T.must(line_starts[row]) + 1]
+    end
+    private_class_method :position_indexed
+
     sig { params(source: String, byte_offset: Integer).returns([Integer, Integer]) }
     def self.position(source, byte_offset)
-      prefix = source.byteslice(0, byte_offset.clamp(0, source.bytesize)).to_s
+      clamped = byte_offset.clamp(0, source.bytesize)
+      prefix = source.byteslice(0, clamped).to_s
       line = prefix.count("\n") + 1
-      column = prefix.split("\n", -1).last.to_s.length + 1
+      last_nl = prefix.b.rindex("\n")
+      column = last_nl ? clamped - last_nl : clamped + 1
       [line, column]
     end
     private_class_method :position
@@ -69,6 +89,13 @@ module Mochi
       @window_end = T.let((window_end || source.bytesize).clamp(@window_start, source.bytesize), Integer)
       @branch_cursor = T.let(@window_start, Integer)
       @row_cursor = T.let(@window_start, Integer)
+      @line_starts = T.let(nil, T.nilable(T::Array[Integer]))
+    end
+
+    sig { params(start_byte: Integer, end_byte: Integer).returns(TemplateSourceSpan) }
+    def span_for_offsets(start_byte, end_byte)
+      @line_starts ||= TreeSitter::PrismAdapter::Tree.build_line_starts(@source)
+      TemplateSourceSpan.from_offsets_indexed(T.must(@line_starts), @source, @file, start_byte, end_byte)
     end
 
     sig { params(text: String, fallback_offset: Integer).returns(TemplateSourceSpan) }
@@ -80,7 +107,7 @@ module Mochi
         match = find_from(matched, @window_start)
       end
       start = match || (@window_start + fallback_offset).clamp(@window_start, @window_end)
-      TemplateSourceSpan.from_offsets(@source, @file, start, match ? start + matched.bytesize : start)
+      span_for_offsets(start, match ? start + matched.bytesize : start)
     end
 
     sig { params(text: String, fallback_offset: Integer).returns(TemplateSourceSpan) }
@@ -107,10 +134,10 @@ module Mochi
       if found
         next_cursor = [cursor, found + 1].max
         lane == :branch ? @branch_cursor = next_cursor : @row_cursor = next_cursor
-        return TemplateSourceSpan.from_offsets(@source, @file, found, found + matched.bytesize)
+        return span_for_offsets(found, found + matched.bytesize)
       end
       position = (@window_start + fallback_offset).clamp(@window_start, @window_end)
-      TemplateSourceSpan.from_offsets(@source, @file, position, position)
+      span_for_offsets(position, position)
     end
 
     sig { params(text: String, start_at: Integer).returns(T.nilable(Integer)) }
@@ -200,6 +227,10 @@ module Mochi
     def validate!(expression)
       source = expression.source.strip
       return if source.empty?
+      if RUBY_ENGINE == "spinel"
+        return if /\A@[a-zA-Z_][a-zA-Z0-9_]*\z/.match?(source)
+        return if Prism::Bridge.mochi_prism_validate_expr(source, source.bytesize).empty?
+      end
       tree = @parser.parse(source)
       root = tree.root_node
       if root.has_error?
@@ -286,6 +317,11 @@ module Mochi
 
     sig { params(template: String).returns(String) }
     def html_safe(template)
+      return template unless template.include?("{") || template.include?("}")
+      if RUBY_ENGINE == "spinel"
+        raw = GooseHtmlBridge.mochi_goose_tpl_html_safe(template, template.bytesize)
+        return raw unless raw.bytesize == 1 && raw.getbyte(0) == 1
+      end
       cursor = T.let(0, Integer)
       output = +""
       scan(template, "template", validate: false).each do |expression|
@@ -300,6 +336,10 @@ module Mochi
 
     sig { params(text: String).returns(String) }
     def self.escape_literal_braces(text)
+      return text unless text.include?("{{") || text.include?("}}")
+      if RUBY_ENGINE == "spinel"
+        return GooseHtmlBridge.mochi_goose_tpl_escape_literal_braces(text, text.bytesize)
+      end
       output = +""
       index = 0
       while index < text.bytesize

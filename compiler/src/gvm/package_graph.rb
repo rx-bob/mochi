@@ -72,25 +72,66 @@ module Mochi
       sig { params(name: String).returns(T::Boolean) }; def has_capability?(name) = @capabilities.key?(name)
       sig { returns(T::Set[String]) }; def capability_package_ids = @capabilities.values.flat_map(&:packages).to_set
 
+      sig { params(source: String, source_path: String, precomputed: T.nilable(String)).returns([T::Array[TreeSitter::ImportCall], TreeSitter::SourceSymbols]) }
+      def self.extract_imports_and_symbols(source, source_path, precomputed = nil)
+        if RUBY_ENGINE == "spinel"
+          raw = precomputed || Prism::Bridge.mochi_prism_extract_imports_and_symbols(source, source.bytesize)
+          if raw.start_with?("ERR\t")
+            TreeSitter::ImportsExtractor.parse_bridge_imports(raw, source_path)
+          end
+          imports = T.let([], T::Array[TreeSitter::ImportCall])
+          exports = Set.new
+          references = Set.new
+          method_calls = Set.new
+          lines = raw.split("\n")
+          i = 0
+          while i < lines.length
+            entry = lines[i]
+            i += 1
+            next if entry.nil? || entry.bytesize < 3
+            kind = entry.getbyte(0)
+            payload = entry.byteslice(2, entry.bytesize - 2)
+            next if payload.nil? || payload.empty?
+            if kind == 73 # 'I'
+              parts = payload.split("\t", 4)
+              imports << TreeSitter::ImportCall.new(parts[0].to_s, parts[3].to_s, parts[1].to_i, parts[2].to_i) if parts.length == 4
+            elsif kind == 69 # 'E'
+              exports.add(payload)
+            elsif kind == 82 # 'R'
+              references.add(payload)
+            elsif kind == 77 # 'M'
+              method_calls.add(payload)
+            end
+          end
+          [imports, TreeSitter::SourceSymbols.new(exports: exports.to_a.sort, references: references.to_a.sort, method_calls: method_calls.to_a.sort)]
+        else
+          [TreeSitter::ImportsExtractor.extract_import_calls(source, source_path), TreeSitter::SourceSymbolExtractor.extract(source)]
+        end
+      end
+
       sig { params(components: T::Array[MochiComponent], prelude_sources: T::Array[PreludeSource], helpers: T::Array[HelperUnit], search_roots: T::Array[String], project_root: T.nilable(String)).returns(PackageGraph) }
       def self.build(components, prelude_sources, helpers, search_roots, project_root = nil)
         packages = {}
+        imports_by_id = T.let({}, T::Hash[String, T::Array[TreeSitter::ImportCall]])
         prelude_sources.each do |source|
           id = ruby_package_id(source.source_path)
-          symbols = TreeSitter::SourceSymbolExtractor.extract(source.source)
+          imports, symbols = extract_imports_and_symbols(source.source, source.source_path, source.cached_imports_and_symbols)
+          imports_by_id[id] = imports
           add_package!(packages, PackageNode.new(id: id, kind: "ruby", file: "ruby-#{Digest::SHA1.hexdigest(id)[0, 12]}.chi", absolute_path: source.absolute_path, source_path: source.source_path, source_line: 1, source: source.source, line_offset: 1, exports: symbols.exports, references: symbols.references, method_calls: symbols.method_calls))
         end
         helper_by_key = {}
         helpers.each do |helper|
           helper_by_key[helper.key] = helper
           id = helper_package_id(helper.origin)
-          symbols = TreeSitter::SourceSymbolExtractor.extract(helper.source)
+          imports, symbols = extract_imports_and_symbols(helper.source, helper.origin)
+          imports_by_id[id] = imports
           add_package!(packages, PackageNode.new(id: id, kind: "ruby", file: helper.key, absolute_path: helper.absolute_path || "", source_path: helper.origin, source_line: 1, source: helper.source, line_offset: 1, exports: symbols.exports, references: symbols.references, helper: helper, method_calls: symbols.method_calls))
         end
         components.each do |component|
           id = component_package_id(component.manifest.tag_name)
           source = component.original_source.empty? ? component.ruby_code : component.original_source
-          symbols = TreeSitter::SourceSymbolExtractor.extract(source)
+          imports, symbols = extract_imports_and_symbols(source, component.source_path, component.cached_imports_and_symbols)
+          imports_by_id[id] = imports
           generated = source == component.ruby_code ? symbols : TreeSitter::SourceSymbolExtractor.extract(component.ruby_code)
           exports = (symbols.exports + [component.manifest.class_name]).uniq.sort
           dependencies = []
@@ -102,7 +143,7 @@ module Mochi
           add_package!(packages, PackageNode.new(id: id, kind: "component", file: component.manifest.chi_file, absolute_path: component.absolute_path, source_path: component.source_path, source_line: component.manifest.source_line, source: source, line_offset: component.source_line_offset, exports: exports, references: (symbols.references + generated.references).uniq, component: component, dependencies: dependencies, resources: component.manifest.style_resource_ids.dup, method_calls: (symbols.method_calls + generated.method_calls).uniq))
         end
         graph = new(packages: packages)
-        graph.resolve_dependencies(search_roots, project_root)
+        graph.resolve_dependencies(search_roots, project_root, imports_by_id)
         graph.resolve_entries_and_order(components, project_root)
         graph.resolve_capabilities
         graph.sync_components
@@ -117,14 +158,19 @@ module Mochi
         packages[node.id] = node
       end
 
-      sig { params(search_roots: T::Array[String], project_root: T.nilable(String)).void }
-      def resolve_dependencies(search_roots, project_root)
+      sig { params(search_roots: T::Array[String], project_root: T.nilable(String), imports_by_id: T.nilable(T::Hash[String, T::Array[TreeSitter::ImportCall]])).void }
+      def resolve_dependencies(search_roots, project_root, imports_by_id = nil)
         roots = (search_roots + [project_root].compact).map { |path| self.class.normalize_absolute(path) }.uniq
         export_index = Hash.new { |hash, key| hash[key] = [] }
-        @packages.each_value { |node| node.exports.each { |name| export_index[name] << node } }
+        path_index = {}
         @packages.each_value do |node|
-          TreeSitter::ImportsExtractor.extract_import_calls(node.source, node.source_path).each do |import|
-            target = resolve_import(node, import, roots)
+          node.exports.each { |name| export_index[name] << node }
+          path_index[self.class.normalize_absolute(node.absolute_path)] = node unless node.absolute_path.empty?
+        end
+        @packages.each_value do |node|
+          node_imports = (imports_by_id && imports_by_id[node.id]) || TreeSitter::ImportsExtractor.extract_import_calls(node.source, node.source_path)
+          node_imports.each do |import|
+            target = resolve_import(node, import, roots, path_index)
             node.dependencies << target if target
           end
           node.references.each do |constant|
@@ -298,8 +344,8 @@ module Mochi
         false
       end
 
-      sig { params(node: PackageNode, import: TreeSitter::ImportCall, roots: T::Array[String]).returns(T.nilable(String)) }
-      def resolve_import(node, import, roots)
+      sig { params(node: PackageNode, import: TreeSitter::ImportCall, roots: T::Array[String], path_index: T.nilable(T::Hash[String, PackageNode])).returns(T.nilable(String)) }
+      def resolve_import(node, import, roots, path_index = nil)
         relative = import.method == "require_relative" || import.path.start_with?("./", "../")
         names = [import.path]
         names << "#{import.path}.rb" unless import.path.end_with?(".rb")
@@ -309,7 +355,11 @@ module Mochi
         end
         resolved = candidates.filter_map do |candidate|
           absolute = self.class.normalize_absolute(candidate)
-          found = @packages.values.find { |package| !package.absolute_path.empty? && self.class.normalize_absolute(package.absolute_path) == absolute }
+          found = if path_index
+                    path_index[absolute]
+                  else
+                    @packages.values.find { |package| !package.absolute_path.empty? && self.class.normalize_absolute(package.absolute_path) == absolute }
+                  end
           if found&.id == node.id && node.component && node.component.manifest.helper_chi
             node.dependencies.find { |dependency| dependency.start_with?("helper:") } || found.id
           else

@@ -228,7 +228,9 @@ module Mochi
             return nil if interpolated?(node)
             range = TreeSitter::StringExtractor.string_content_range(node)
             return nil unless range
-            value = source.byteslice(T.must(range[0])...T.must(range[1])).to_s
+            start_b = T.must(range[0])
+            end_b = T.must(range[1])
+            value = source.byteslice(start_b, [end_b - start_b, 0].max).to_s
             value.include?("\\") ? nil : value
           end
         end

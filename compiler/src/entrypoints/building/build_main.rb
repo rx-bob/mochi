@@ -34,18 +34,18 @@ module Mochi
         raise "Input & output directory need to be specified" if input_dir.empty? || output_dir.empty?
         validate_build_paths(input_dir, output_dir)
         puts "1. input_dir:#{input_dir}, output_dir:#{output_dir}"
-        CapacityConfig.read(capacity_config_path) if capacity_config_path
-        mrbc = MrbcCompiler.new(capacity_config_path: capacity_config_path)
+        capacity_config = capacity_config_path ? CapacityConfig.read(capacity_config_path) : CapacityConfig.default
+        mrbc = MrbcCompiler.new(capacity_config_path: capacity_config_path, capacity_config: capacity_config)
         mrbc.validate_build_resources!
         InstallationPaths.new.validate_inspector_host! if inspector
 
-        builder = BuilderMan.new(input_dir, output_dir)
+        builder = BuilderMan.new(input_dir, output_dir, in_place: !with_tc && !keep_granular_build_artifacts)
         prepare_output_dir(output_dir)
         puts "BuildID: #{builder.build_id}"
         puts "Working Dir: #{Dir.pwd}"
         trace_slice(trace, "Setup", 1, "build") do
-          builder.copy_ruby_code_to_pre_tp
-          register_builtin_sources(builder)
+          builder.copy_ruby_code_to_pre_tp(write_ruby_files: with_tc)
+          register_builtin_sources(builder, write_files: with_tc)
           if with_tc
             builder.copy_ruby_code_base
             CoreBattery.generate(builder.ruby_src_dir)
@@ -55,14 +55,19 @@ module Mochi
           raise "Sorbet typecheck failed" unless ProjectTypechecker.new(builder.ruby_src_dir).typecheck
         end
         transpiler = Compiler.new(verbose: ENV["MOCHI_VERBOSE_BUILD"] == "1",
-          capacity_config_path: capacity_config_path, coverage: coverage, inspector: inspector)
+          capacity_config_path: capacity_config_path, coverage: coverage, inspector: inspector,
+          capacity_artifacts: mrbc.capacity_artifacts, capacity_config: capacity_config)
         active_builder = builder
+        copied_static = T.let([], T::Array[T::Boolean])
         trace_slice(trace, "Transpiling", 1, "build") do
           transpiler.transpile_directory(File.join(active_builder.pre_tp_dir, "lib"), output_dir, active_builder,
-            project_dir: active_builder.pre_tp_dir, asset_root: active_builder.input_dir, trace: trace)
+            project_dir: active_builder.pre_tp_dir, asset_root: active_builder.input_dir, trace: trace,
+            skip_static_copy_out: copied_static)
         end
-        copy_entry_page(active_builder.input_dir, output_dir)
-        copy_static_assets(active_builder.input_dir, output_dir)
+        if copied_static.empty?
+          copy_entry_page(active_builder.input_dir, output_dir)
+          copy_static_assets(active_builder.input_dir, output_dir)
+        end
         total_ms = (Process.clock_gettime(Process::CLOCK_MONOTONIC, :nanosecond).to_i - start_time) / 1_000_000
         puts "> Total build took #{total_ms}ms"
         succeeded = true
@@ -84,9 +89,8 @@ module Mochi
 
     private
 
-    sig { params(builder: BuilderMan).void }
-    def register_builtin_sources(builder)
-      authored_source = builder.all_staged_ruby_source
+    sig { params(builder: BuilderMan, write_files: T::Boolean).void }
+    def register_builtin_sources(builder, write_files: true)
       sources = {
         "mochi_builtin_collections.rb" => Generated::MochiCollectionsRbFragment.get_ruby_code,
         "mochi_builtin_pointer.rb" => Generated::MochiPointerRbFragment.get_ruby_code,
@@ -98,30 +102,39 @@ module Mochi
         "mochi_builtin_time.rb" => Generated::TimeRbFragment.get_ruby_code,
         "mochi_builtin_download.rb" => Generated::MochiDownloadRbFragment.get_ruby_code
       }
-      if authored_source.include?("MochiStore")
-        sources["mochi_builtin_store.rb"] = Generated::MochiStoreRbFragment.get_ruby_code
+      has_store = T.let(false, T::Boolean)
+      has_money = T.let(false, T::Boolean)
+      has_format = T.let(false, T::Boolean)
+      has_app_router = T.let(false, T::Boolean)
+      has_icon = T.let(false, T::Boolean)
+      has_feather = T.let(false, T::Boolean)
+      has_router = T.let(false, T::Boolean)
+      builder.staged_ruby_sources.each_value do |content|
+        has_store = true if !has_store && content.include?("MochiStore")
+        has_money = true if !has_money && content.include?("MochiMoney")
+        has_format = true if !has_format && content.include?("MochiFormat")
+        has_app_router = true if !has_app_router && content.include?("AppRouter")
+        if !has_feather && (content.include?("FeatherIcon") || content.include?("feather-icon"))
+          has_feather = true
+          has_icon = true
+        end
+        has_icon = true if !has_icon && content.include?("MochiIcons.icon")
+        if !has_router && (content.include?("mochi-router") || content.include?("mochi-route") || content.include?("MochiRouter"))
+          has_router = true
+        end
       end
-      if authored_source.include?("MochiMoney")
-        sources["mochi_builtin_money.rb"] = Generated::MochiMoneyRbFragment.get_ruby_code
-      end
-      if authored_source.include?("MochiFormat")
-        sources["mochi_builtin_format.rb"] = Generated::MochiFormatRbFragment.get_ruby_code
-      end
-      if authored_source.include?("AppRouter")
-        sources["mochi_builtin_app_router.rb"] = Generated::AppRouterRbFragment.get_ruby_code
-      end
-      if authored_source.match?(/MochiIcons\.icon|FeatherIcon|feather-icon/)
-        sources["mochi_builtin_icon.rb"] = Generated::IconBIRbFragment.get_ruby_code
-      end
-      if authored_source.match?(/FeatherIcon|feather-icon/)
-        sources["mochi_builtin_feathericon_comp.rb"] = Generated::FeatherIconBIRbFragment.get_ruby_code
-      end
-      if authored_source.match?(/mochi-router|mochi-route|MochiRouter/)
+      sources["mochi_builtin_store.rb"] = Generated::MochiStoreRbFragment.get_ruby_code if has_store
+      sources["mochi_builtin_money.rb"] = Generated::MochiMoneyRbFragment.get_ruby_code if has_money
+      sources["mochi_builtin_format.rb"] = Generated::MochiFormatRbFragment.get_ruby_code if has_format
+      sources["mochi_builtin_app_router.rb"] = Generated::AppRouterRbFragment.get_ruby_code if has_app_router
+      sources["mochi_builtin_icon.rb"] = Generated::IconBIRbFragment.get_ruby_code if has_icon
+      sources["mochi_builtin_feathericon_comp.rb"] = Generated::FeatherIconBIRbFragment.get_ruby_code if has_feather
+      if has_router
         sources["mochi_router.rb"] = Generated::MochiRouterBIRbFragment.get_ruby_code
         sources["mochi_builtin_route_comp.rb"] = Generated::RouteBIRbFragment.get_ruby_code
       end
       sources.each do |filename, source|
-        builder.register_generated_ruby_source(File.join(builder.pre_tp_dir, "lib", filename), source)
+        builder.register_generated_ruby_source(File.join(builder.pre_tp_dir, "lib", filename), source, write_file: write_files)
       end
     end
 
@@ -156,7 +169,14 @@ module Mochi
     def copy_entry_page(input_dir, output_dir)
       return if File.expand_path(input_dir) == File.expand_path(output_dir)
       source = File.join(input_dir, "index.html")
-      FileUtils.cp(source, File.join(output_dir, "index.html")) if File.file?(source)
+      return unless File.file?(source)
+      dest = File.join(output_dir, "index.html")
+      if RUBY_ENGINE == "spinel"
+        rc = FileOpsBridge.mochi_clone_file(source, dest)
+        FileUtils.cp(source, dest) if rc != 0
+      else
+        FileUtils.cp(source, dest)
+      end
     end
 
     sig { params(input_dir: String, output_dir: String).void }
@@ -166,12 +186,23 @@ module Mochi
       if File.directory?(public_source)
         destination = File.join(output_dir, "public")
         FileUtils.rm_rf(destination) if File.exist?(destination)
-        FileUtils.cp_r(public_source, destination)
+        if RUBY_ENGINE == "spinel"
+          rc = FileOpsBridge.mochi_clone_file(public_source, destination)
+          FileUtils.cp_r(public_source, destination) if rc != 0
+        else
+          FileUtils.cp_r(public_source, destination)
+        end
       end
       Dir.children(input_dir).each do |entry|
         source = File.join(input_dir, entry)
         next unless File.file?(source) && STATIC_ASSET_EXTS.include?(File.extname(entry).downcase)
-        FileUtils.cp(source, File.join(output_dir, entry))
+        dest = File.join(output_dir, entry)
+        if RUBY_ENGINE == "spinel"
+          rc = FileOpsBridge.mochi_clone_file(source, dest)
+          FileUtils.cp(source, dest) if rc != 0
+        else
+          FileUtils.cp(source, dest)
+        end
       end
     end
   end

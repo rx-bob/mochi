@@ -192,7 +192,7 @@ module Mochi
           if text.byteslice(index, 4) == "<!--"
             ending = text.b.index("-->", index + 4)
             if ending
-              found << Comment.new(index, ending + 3, text.byteslice((index + 4)...ending).to_s)
+              found << Comment.new(index, ending + 3, text.byteslice(index + 4, [ending - (index + 4), 0].max).to_s)
               index = ending + 3
             else
               index += 1
@@ -222,7 +222,7 @@ module Mochi
               index += 1
               next
             end
-            expression = text.byteslice((index + 1)...ending).to_s.strip
+            expression = text.byteslice(index + 1, [ending - (index + 1), 0].max).to_s.strip
             if expression.match?(/\A(?:each|if|unless|with)\b/)
               stack << index
             elsif expression == "end" && !stack.empty?

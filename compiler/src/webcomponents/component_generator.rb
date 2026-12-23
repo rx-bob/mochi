@@ -39,8 +39,8 @@ module Mochi
       @next_action_id = T.let(0, Integer)
     end
 
-    sig { params(mochi_cmp_name: String, tag_name: String, css: String, html: String, props: T::Array[PropDescriptor], emits: T::Array[ComponentEventDescriptor], method_names: T::Array[String], source_path: T.nilable(String), display_path: T.nilable(String), expression_parser: T.nilable(TemplateExpressionParser), dom_context: EachRowDomContext, row_ids: T.nilable(EachRowIds), conditional_ids: T.nilable(ConditionalIds)).returns(ComponentManifest) }
-    def generate(mochi_cmp_name, tag_name, css, html, props: [], emits: [], method_names: [], source_path: nil, display_path: nil, expression_parser: nil, dom_context: EachRowDomContext.new, row_ids: nil, conditional_ids: nil)
+    sig { params(mochi_cmp_name: String, tag_name: String, css: String, html: String, props: T::Array[PropDescriptor], emits: T::Array[ComponentEventDescriptor], method_names: T::Array[String], source_path: T.nilable(String), display_path: T.nilable(String), expression_parser: T.nilable(TemplateExpressionParser), dom_context: EachRowDomContext, row_ids: T.nilable(EachRowIds), conditional_ids: T.nilable(ConditionalIds), compose_styles: T::Boolean).returns(ComponentManifest) }
+    def generate(mochi_cmp_name, tag_name, css, html, props: [], emits: [], method_names: [], source_path: nil, display_path: nil, expression_parser: nil, dom_context: EachRowDomContext.new, row_ids: nil, conditional_ids: nil, compose_styles: true)
       template_parser = expression_parser || TemplateExpressionParser.new
       html = TemplateExpressionParser.escape_literal_braces(html)
       shared_row_ids = row_ids || EachRowIds.new(0)
@@ -54,7 +54,8 @@ module Mochi
       allocated_id = each_result.each_blocks.map(&:id).max
       shared_row_ids.next_id = [shared_row_ids.next_id, allocated_id + 1].max if allocated_id
       html = each_result.html
-      bound_attrs = TemplateAttributes.scan(html).select { |attribute| attribute.name.start_with?("bind:") }
+      scanned_attrs = TemplateAttributes.scan(html)
+      bound_attrs = scanned_attrs.select { |attribute| attribute.name.start_with?("bind:") }
       normalized_bindings = {}
       bound_attrs.each do |attribute|
         value = attribute.value(html).strip
@@ -67,7 +68,7 @@ module Mochi
                      end
         normalized_bindings[attribute.start] = %(#{attribute.name}="#{normalized}")
       end
-      extraction_html = TemplateAttributes.rewrite(html, normalized_bindings)
+      extraction_html = normalized_bindings.empty? ? html : TemplateAttributes.rewrite(html, normalized_bindings)
       extracted = TreeSitter::HTMLBindingExtractor.extract(template_parser.html_safe(extraction_html), dom_context)
       _rewritten_events, calls = EventArgumentExtractor.rewrite(html, template_parser.locator, template_parser) { |call| call.method_name }
       event_bindings = extracted.bindings.select { |binding| binding.attr_name&.start_with?("on") }
@@ -75,7 +76,7 @@ module Mochi
       events = []
       replacements = {}
       ref_names = []
-      TemplateAttributes.scan(html).select { |attribute| attribute.name == "ref" }.each do |attribute|
+      scanned_attrs.select { |attribute| attribute.name == "ref" }.each do |attribute|
         value = attribute.value(html).strip
         raise "ref must be a static name, got #{value.inspect}" if value.empty? || value.include?("{")
         raise "ref name must start with a letter or underscore and contain only letters, digits, and underscores, got #{value.inspect}" unless /\A[a-zA-Z_][a-zA-Z0-9_]*\z/.match?(value)
@@ -86,7 +87,9 @@ module Mochi
       ordinary_bindings = extracted.bindings.reject { |binding| binding.attr_name&.start_with?("on") || binding.attr_name&.start_with?("bind:") }
       ordinary_bindings.each do |binding|
         context = binding.type == "attribute" ? "attribute" : "text"
-        template_parser.scan(binding.expression, context).each do |expression|
+        scanned = template_parser.scan(binding.expression, context)
+        any_trusted = scanned.any? { |candidate| TemplateExpressionParser.trusted_markup_source(candidate.source) }
+        scanned.each do |expression|
           index = descriptors.length
           trusted_source = TemplateExpressionParser.trusted_markup_source(expression.source)
           if trusted_source && binding.type == "attribute"
@@ -95,7 +98,7 @@ module Mochi
           before = binding.expression.byteslice(0, [expression.template_start, 0].max).to_s.strip
           after = binding.expression.byteslice(expression.template_end, [binding.expression.bytesize - expression.template_end, 0].max).to_s.strip
           standalone = before.empty? && after.empty?
-          has_trusted = !trusted_source.nil? || template_parser.scan(binding.expression, context).any? { |candidate| TemplateExpressionParser.trusted_markup_source(candidate.source) }
+          has_trusted = !trusted_source.nil? || any_trusted
           kind = if binding.type == "attribute"
                    "attr"
                  elsif standalone && trusted_source
@@ -148,7 +151,7 @@ module Mochi
         events << EventDescriptor.new(path: source_binding.path, event: event_name, method_sym: setter)
         replacements[attribute.start] = %(#{property}="{#{expression}}" data-mochi-#{event_name}="#{setter}")
       end
-      event_attributes = TemplateAttributes.scan(html).select { |attribute| attribute.name.downcase.start_with?("on") }
+      event_attributes = scanned_attrs.select { |attribute| attribute.name.downcase.start_with?("on") }
       calls.each_with_index do |call, index|
         attribute = event_attributes[index]
         path_binding = event_bindings[index]
@@ -190,7 +193,7 @@ module Mochi
         end
         replacements[attribute.start] = replacement
       end
-      conditional_paths = conditional_anchor_paths(html, dom_context)
+      conditional_paths = conditional_result.conditionals.empty? ? {} : conditional_anchor_paths(html, dom_context)
       next_binding_id = descriptors.length
       root_conditionals = conditional_result.conditionals.reject do |block|
         conditional_result.conditionals.any? { |other| !other.equal?(block) && other.contains?(block) }
@@ -218,7 +221,7 @@ module Mochi
         condition_span = template_parser.locator&.locate(block.condition || "")
         descriptors << BindingDescriptor.new(id: parent_id, path: path, kind: "cond", getter_sym: "__mochi_bind_#{parent_id}", getter_expr: "__mochi_cond_#{block.id}", template_text: first_template, branches: branch_descriptors, span: condition_span)
       end
-      each_paths = each_anchor_paths(html, dom_context)
+      each_paths = each_result.each_blocks.empty? ? {} : each_anchor_paths(html, dom_context)
       each_result.each_blocks.reject do |block|
         each_result.each_blocks.any? { |other| !other.equal?(block) && other.contains?(block) }
       end.sort_by(&:start_pos).each do |block|
@@ -253,7 +256,7 @@ module Mochi
       descriptors = descriptors.each_with_index.sort_by { |binding, index| [binding.path, index] }.map(&:first)
       reassign_binding_ids(descriptors, 0)
       manifest = ComponentManifest.new(tag_name: tag_name, class_name: mochi_cmp_name, chi_file: "#{tag_name}.chi", html_template: template, css: css, bindings: descriptors, events: events, props: props, emits: emits, attribute_conditionals: attribute_conditional_result.conditionals, attribute_hashes: hash_result.hashes)
-      if source_path
+      if source_path && compose_styles
         composition = StyleComposer.new(component_name: mochi_cmp_name, source_path: source_path, display_path: display_path).compose(css)
         T.unsafe(manifest).css = composition.css
         T.unsafe(manifest).style_resources = composition.resources
@@ -263,6 +266,18 @@ module Mochi
 
     sig { params(template: String, events: T::Array[EventDescriptor], context: EachRowDomContext).returns(String) }
     def place_event_attributes(template, events, context)
+      return template if events.empty? || events.all? { |event| event.method_sym.start_with?("__mochi_each_") }
+      if RUBY_ENGINE == "spinel"
+        spec = +""
+        events.each do |event|
+          next if event.method_sym.start_with?("__mochi_each_")
+          spec << event.path.join(",") << "\t" << event.event << "\t" << event.method_sym << "\t" << event.modifiers.join(",") << "\n"
+        end
+        return template if spec.empty?
+        ctx_tag = context.tag
+        ctx_ns = context.namespace
+        return GooseHtmlBridge.mochi_goose_html_place_events(template, template.bytesize, ctx_tag, ctx_tag.bytesize, ctx_ns, ctx_ns.bytesize, spec, spec.bytesize)
+      end
       root = EachRowCompiler.fragment_root(template, context)
       return template unless root
       events.each do |event|
@@ -292,6 +307,30 @@ module Mochi
 
     sig { params(template: String, bindings: T::Array[BindingDescriptor], context: EachRowDomContext).returns(String) }
     def defer_svg_attributes(template, bindings, context)
+      return template unless context.namespace == "svg" || template.include?("<svg") || template.include?("<SVG")
+      if RUBY_ENGINE == "spinel"
+        spec = +""
+        bindings.each do |binding|
+          next unless binding.kind == "attr" && binding.attr_name
+          spec << binding.path.join(",") << "\t" << binding.attr_name.to_s << "\n"
+        end
+        return template if spec.empty?
+        ctx_tag = context.tag
+        ctx_ns = context.namespace
+        serialized = GooseHtmlBridge.mochi_goose_html_defer_svg(template, template.bytesize, ctx_tag, ctx_tag.bytesize, ctx_ns, ctx_ns.bytesize, spec, spec.bytesize)
+        return template if serialized == template
+        return serialized unless serialized.include?("data-mochi-args-")
+        replacements = {}
+        TemplateAttributes.scan(serialized).each do |attribute|
+          next unless attribute.name.start_with?("data-mochi-args-")
+          value = attribute.value(serialized)
+          escaped = value.gsub("{", "&#123;").gsub("}", "&#125;")
+          next if escaped == value
+          quote = attribute.quote ? attribute.quote.chr : '"'
+          replacements[attribute.start] = "#{attribute.name}=#{quote}#{escaped}#{quote}"
+        end
+        return replacements.empty? ? serialized : TemplateAttributes.rewrite(serialized, replacements)
+      end
       root = EachRowCompiler.fragment_root(template, context)
       return template unless root
       changed = defer_svg_node(root, [], context.namespace, bindings)
@@ -336,6 +375,12 @@ module Mochi
 
     sig { params(html: String, context: EachRowDomContext).returns(T::Hash[Integer, T::Array[Integer]]) }
     def conditional_anchor_paths(html, context)
+      if RUBY_ENGINE == "spinel"
+        ctx_tag = context.tag
+        ctx_ns = context.namespace
+        raw = GooseHtmlBridge.mochi_goose_html_anchor_paths(html, html.bytesize, ctx_tag, ctx_tag.bytesize, ctx_ns, ctx_ns.bytesize, 0)
+        return parse_anchor_paths(raw)
+      end
       body = EachRowCompiler.fragment_root(html, context)
       paths = T.let({}, T::Hash[Integer, T::Array[Integer]])
       walk = T.let(nil, T.nilable(T.proc.params(node: T.untyped, path: T::Array[Integer]).void))
@@ -352,6 +397,12 @@ module Mochi
 
     sig { params(html: String, context: EachRowDomContext).returns(T::Hash[Integer, T::Array[Integer]]) }
     def each_anchor_paths(html, context)
+      if RUBY_ENGINE == "spinel"
+        ctx_tag = context.tag
+        ctx_ns = context.namespace
+        raw = GooseHtmlBridge.mochi_goose_html_anchor_paths(html, html.bytesize, ctx_tag, ctx_tag.bytesize, ctx_ns, ctx_ns.bytesize, 1)
+        return parse_anchor_paths(raw)
+      end
       body = EachRowCompiler.fragment_root(html, context)
       paths = T.let({}, T::Hash[Integer, T::Array[Integer]])
       walk = T.let(nil, T.nilable(T.proc.params(node: T.untyped, path: T::Array[Integer]).void))
@@ -363,6 +414,26 @@ module Mochi
         node.children.each_with_index { |child, index| walk&.call(child, path + [index]) }
       end
       body&.children&.each_with_index { |child, index| walk.call(child, [index]) }
+      paths
+    end
+
+    sig { params(raw: String).returns(T::Hash[Integer, T::Array[Integer]]) }
+    def parse_anchor_paths(raw)
+      paths = T.let({}, T::Hash[Integer, T::Array[Integer]])
+      return paths if raw.empty?
+      lines = raw.split("\n")
+      idx = 0
+      while idx < lines.length
+        entry = lines[idx]
+        idx += 1
+        next if entry.nil? || entry.empty?
+        parts = entry.split("\t", 2)
+        next unless parts.length == 2
+        id = parts[0].to_i
+        path_arr = T.let([], T::Array[Integer])
+        parts[1].to_s.split(",").each { |seg| path_arr << seg.to_i unless seg.empty? }
+        paths[id] = path_arr
+      end
       paths
     end
 

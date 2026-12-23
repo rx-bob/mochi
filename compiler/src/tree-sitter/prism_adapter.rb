@@ -1199,10 +1199,13 @@ module Mochi
 
         sig { params(raw: Prism::StatementsNode, named: T::Array[Node], update_bounds: T::Boolean).void }
         def build_statements(raw, named, update_bounds: true)
+          has_heredoc = @source.include?("<<")
           raw.body.each do |stmt|
             named << wrap(stmt)
-            collect_statement_heredocs(stmt).each do |heredoc_raw|
-              named << build_heredoc_body_node(heredoc_raw)
+            if has_heredoc
+              collect_statement_heredocs(stmt).each do |heredoc_raw|
+                named << build_heredoc_body_node(heredoc_raw)
+              end
             end
           end
           attach_unclaimed_comments(named, raw.location.start_offset, raw.location.end_offset)
@@ -1904,6 +1907,11 @@ module Mochi
         sig { returns(Node) }
         def root_node
           Node.new(@prism_result.value, @source, self)
+        end
+
+        sig { returns(T.untyped) }
+        def prism_result
+          @prism_result
         end
 
         sig { params(byte_offset: Integer).returns(Point) }

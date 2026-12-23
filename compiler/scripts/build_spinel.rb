@@ -254,23 +254,86 @@ module MochiSpinelBuild
     [File.expand_path(prism_include), File.expand_path(libprism_a)]
   end
 
-  def compile_c_bridges!(stage_dir:, prism_include:, error:)
+  def resolve_mruby_paths(root:)
+    repo_root = File.expand_path("..", root)
+    include_dir = File.join(repo_root, "build_wasm", "mruby", "src", "include")
+    build_root = File.join(repo_root, "build_wasm", "mruby", "src", "build", "mochi-v2-host")
+    build_include_dir = File.join(build_root, "include")
+    lib_path = File.join(build_root, "lib", "libmruby_core.a")
+    return nil unless File.directory?(include_dir) && File.directory?(build_include_dir) && File.file?(lib_path)
+
+    [include_dir, build_include_dir, lib_path]
+  end
+
+  def find_goose_executable
+    override = ENV["GOOSE"]
+    return File.expand_path(override) if override && !override.empty? && File.file?(override) && File.executable?(override)
+
+    search_path("goose")
+  end
+
+  def compile_goose_library!(stage_dir:, root:, error:)
+    goose_entry = File.join(root, "goose", "mochi_html.goose")
+    return nil unless File.file?(goose_entry)
+
+    goose_bin = find_goose_executable
+    return nil unless goose_bin
+
+    goose_out_dir = File.join(stage_dir, "goose")
+    FileUtils.mkdir_p(goose_out_dir)
+    c_path = File.join(goose_out_dir, "mochi_html.c")
+    h_path = File.join(goose_out_dir, "mochi_html.h")
+    obj_path = File.join(goose_out_dir, "mochi_html.o")
+
+    cmd = [goose_bin, "-o", c_path, "--standalone", "--header", h_path, "--stack-reserve", "16M", goose_entry]
+    ok = system(*cmd)
+    unless ok
+      status = $? ? $?.exitstatus : 1
+      error.puts("ERROR: Goose compilation failed (exit #{status || 1}): #{cmd.join(" ")}")
+      return false
+    end
+
+    cc_bin = ENV.fetch("CC", "cc")
+    cc_cmd = [cc_bin, "-O2", "-c", c_path, "-o", obj_path]
+    ok = system(*cc_cmd)
+    unless ok
+      status = $? ? $?.exitstatus : 1
+      error.puts("ERROR: Goose C compilation failed (exit #{status || 1}): #{cc_cmd.join(" ")}")
+      return false
+    end
+
+    [goose_out_dir, obj_path]
+  end
+
+  def compile_c_bridges!(stage_dir:, prism_include:, error:, mruby_paths: nil, goose_include: nil)
     spinel_dir = File.join(stage_dir, "spinel")
     return [] unless File.directory?(spinel_dir)
 
     cc_bin = ENV.fetch("CC", "cc")
     c_sources = Dir.glob(File.join(spinel_dir, "**", "*.c")).sort
-    c_sources.map do |c_path|
+    objs = []
+    c_sources.each do |c_path|
+      base = File.basename(c_path)
+      next if base == "mrbc_bridge.c" && mruby_paths.nil?
+      next if base == "goose_bridge.c" && goose_include.nil?
+
       obj_path = c_path.sub(/\.c\z/, ".o")
-      cmd = [cc_bin, "-O2", "-Wall", "-Wextra", "-I", prism_include, "-c", c_path, "-o", obj_path]
+      includes = ["-I", prism_include]
+      if base == "mrbc_bridge.c" && mruby_paths
+        includes = ["-I", mruby_paths[0], "-I", mruby_paths[1]]
+      elsif base == "goose_bridge.c" && goose_include
+        includes = ["-I", goose_include]
+      end
+      cmd = [cc_bin, "-O2", "-Wall", "-Wextra", *includes, "-c", c_path, "-o", obj_path]
       ok = system(*cmd)
       unless ok
         status = $? ? $?.exitstatus : 1
         error.puts("ERROR: C bridge compilation failed (exit #{status || 1}): #{cmd.join(" ")}")
         return nil
       end
-      obj_path
+      objs << obj_path
     end
+    objs
   end
 
   SPINEL_COMPAT_SHIMS = %w[prism.rb yaml_subset.rb].freeze
@@ -290,12 +353,24 @@ module MochiSpinelBuild
     spinel_compat_dir
   end
 
-  def invoke_spinel_build!(spinel_bin:, stage_dir:, output_path:, error:)
+  def invoke_spinel_build!(spinel_bin:, stage_dir:, output_path:, error:, root:)
     prism_paths = resolve_prism_paths(spinel_bin: spinel_bin, error: error)
     return 1 unless prism_paths
 
     prism_include, libprism_a = prism_paths
-    bridge_objs = compile_c_bridges!(stage_dir: stage_dir, prism_include: prism_include, error: error)
+    mruby_paths = resolve_mruby_paths(root: root)
+    goose_result = compile_goose_library!(stage_dir: stage_dir, root: root, error: error)
+    return 1 if goose_result == false
+
+    goose_include = goose_result ? goose_result[0] : nil
+    goose_obj = goose_result ? goose_result[1] : nil
+    bridge_objs = compile_c_bridges!(
+      stage_dir: stage_dir,
+      prism_include: prism_include,
+      error: error,
+      mruby_paths: mruby_paths,
+      goose_include: goose_include
+    )
     return 1 unless bridge_objs
 
     expanded_output = File.expand_path(output_path)
@@ -306,6 +381,8 @@ module MochiSpinelBuild
     entry_path = File.join(stage_dir, "spinel_main.rb")
 
     link_inputs = bridge_objs + [libprism_a]
+    link_inputs << goose_obj if goose_obj
+    link_inputs << mruby_paths[2] if mruby_paths
     link_flags = link_inputs.flat_map { |input| ["--link", input] }
 
     cmd = [
@@ -349,7 +426,8 @@ module MochiSpinelBuild
       spinel_bin: spinel_bin,
       stage_dir: staged[:stage_dir],
       output_path: options[:output],
-      error: error
+      error: error,
+      root: root
     )
   rescue OptionParser::ParseError, ArgumentError => exception
     error.puts("ERROR: #{exception.message}")

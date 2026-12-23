@@ -8,9 +8,15 @@ module Mochi
     extend T::Sig
     sig { params(source: String, class_name: String).returns(T.nilable(Integer)) }
     def self.find_class_end_line_start(source, class_name)
-      declaration = TreeSitter::ClassExtractor.extract_class_decls(source).find { |item| item.name == class_name }
-      return nil unless declaration
-      ending = declaration.end_byte - 3
+      end_byte = if RUBY_ENGINE == "spinel"
+                   found = Prism::Bridge.mochi_prism_find_class_end(source, source.bytesize, class_name)
+                   found >= 0 ? found : nil
+                 else
+                   declaration = TreeSitter::ClassExtractor.extract_class_decls(source).find { |item| item.name == class_name }
+                   declaration&.end_byte
+                 end
+      return nil unless end_byte
+      ending = end_byte - 3
       return nil if ending.negative? || source.byteslice(ending, 3) != "end"
       before = source.byteslice(0, [ending, 0].max).to_s
       newline = before.b.rindex("\n")

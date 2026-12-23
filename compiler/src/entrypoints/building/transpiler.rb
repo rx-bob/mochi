@@ -15,6 +15,7 @@ require_relative "../../webcomponents/ruby_binding_rewriter"
 require_relative "../../webcomponents/component_generator"
 require_relative "../../webcomponents/style_composer"
 require_relative "trace_helper"
+require_relative "parallel_compiler"
 
 module Mochi
   class Compiler
@@ -23,16 +24,35 @@ module Mochi
     MAX_TRACKED_IVARS = 256
     BINDING_LITERALS = T.let(%w[true false nil self].freeze, T::Array[String])
 
-    sig { params(verbose: T::Boolean, capacity_config_path: T.nilable(String), coverage: T::Boolean, inspector: T::Boolean).void }
-    def initialize(verbose: false, capacity_config_path: nil, coverage: false, inspector: false)
+    sig { params(verbose: T::Boolean, capacity_config_path: T.nilable(String), coverage: T::Boolean, inspector: T::Boolean, capacity_artifacts: T.nilable(CapacityArtifactBuilder::Artifacts), capacity_config: T.nilable(CapacityConfig)).void }
+    def initialize(verbose: false, capacity_config_path: nil, coverage: false, inspector: false, capacity_artifacts: nil, capacity_config: nil)
       @verbose = T.let(verbose, T::Boolean)
       @capacity_config_path = T.let(capacity_config_path, T.nilable(String))
       @coverage = T.let(coverage, T::Boolean)
       @inspector = T.let(inspector, T::Boolean)
+      @capacity_artifacts = T.let(capacity_artifacts, T.nilable(CapacityArtifactBuilder::Artifacts))
+      @capacity_config = T.let(capacity_config, T.nilable(CapacityConfig))
+      @style_fragment_cache = T.let({}, T::Hash[String, T.untyped])
     end
 
-    sig { params(input_dir: String, output_dir: String, builder_man: BuilderMan, project_dir: T.nilable(String), asset_root: T.nilable(String), trace: T.nilable(BuildTrace), sequence_id: Integer).void }
-    def transpile_directory(input_dir, output_dir, builder_man, project_dir: nil, asset_root: nil, trace: nil, sequence_id: 1)
+    sig { params(input_dir: String, output_dir: String, builder_man: BuilderMan, project_dir: T.nilable(String), asset_root: T.nilable(String), trace: T.nilable(BuildTrace), sequence_id: Integer, skip_static_copy_out: T.nilable(T::Array[T::Boolean])).void }
+    def transpile_directory(input_dir, output_dir, builder_man, project_dir: nil, asset_root: nil, trace: nil, sequence_id: 1, skip_static_copy_out: nil)
+      if RUBY_ENGINE == "spinel" && ENV["MRBC"].nil? && !@coverage
+        ran_parallel = trace_slice(trace, "ParallelBuild", sequence_id) do
+          ParallelCompiler.run(
+            self, builder_man.staged_ruby_source_paths, input_dir, output_dir, builder_man,
+            project_dir: project_dir, asset_root: asset_root,
+            capacity_config_path: @capacity_config_path,
+            capacity_artifacts: @capacity_artifacts,
+            capacity_config: @capacity_config,
+            inspector: @inspector
+          )
+        end
+        if ran_parallel
+          skip_static_copy_out << true if skip_static_copy_out
+          return
+        end
+      end
       input_prefix = File.expand_path(input_dir) + "/"
       components = T.let([], T::Array[MochiComponent])
       helpers = T.let([], T::Array[HelperUnit])
@@ -44,7 +64,14 @@ module Mochi
           display_path = self.class.source_display_path(path, input_dir)
           result = transpile_file(source, File.expand_path(path), 1, display_path)
           if result.components.empty?
-            prelude_sources << PreludeSource.new(absolute_path: File.expand_path(path), source_path: display_path, source: source) unless source.strip.empty?
+            unless source.strip.empty?
+              prelude_sources << PreludeSource.new(
+                absolute_path: File.expand_path(path),
+                source_path: display_path,
+                source: source,
+                cached_imports_and_symbols: result.cached_imports_and_symbols
+              )
+            end
           else
             components.concat(result.components)
             helpers << T.must(result.helper) if result.helper
@@ -63,7 +90,8 @@ module Mochi
       end
 
       compiler = MrbcCompiler.new(capacity_config_path: @capacity_config_path,
-        inspector: @inspector, coverage: @coverage)
+        inspector: @inspector, coverage: @coverage,
+        capacity_artifacts: @capacity_artifacts, capacity_config: @capacity_config)
       trace_slice(trace, "EmitBytecode", sequence_id) do
         compiler.compile_graph(components, output_dir, prelude_sources, helpers.compact, resources, false,
           [input_dir, project_dir].compact, asset_root || project_dir)
@@ -88,15 +116,62 @@ module Mochi
 
     sig { params(source: String, absolute_path: String, index: Integer, source_path: T.nilable(String)).returns(TranspileFileResult) }
     def transpile_file(source, absolute_path, index = 1, source_path = nil)
+      if RUBY_ENGINE == "spinel" && !source.include?("@tag_name") && !source.include?("html")
+        cached = validate_and_extract_fast!(source, source_path || absolute_path)
+        res = TranspileFileResult.new([], nil)
+        res.cached_imports_and_symbols = cached
+        res
+      else
+        transpile_file_with_ast(source, absolute_path, index, source_path)
+      end
+    end
+
+    sig { params(source: String, display_path: String).returns(String) }
+    def validate_and_extract_fast!(source, display_path)
+      tree = Prism.parse(source)
+      subshell = Prism::Bridge.mochi_prism_validate_supported_ruby(tree.raw_tree_ptr)
+      unless subshell.empty?
+        line_str, method_name, start_str, end_str = subshell.split("\t", 4)
+        start_off = start_str.to_i
+        end_off = end_str.to_i
+        snippet = source.byteslice(start_off, [end_off - start_off, 40].min).to_s.inspect
+        context = method_name && !method_name.empty? ? " inside method '#{method_name}'" : ""
+        raise "Ruby backtick command execution is not supported at #{display_path}:#{line_str}#{context}: #{snippet}; the browser VM cannot start a shell process"
+      end
+      Prism::Bridge.mochi_prism_extract_imports_and_symbols_from_tree(tree.raw_tree_ptr)
+    ensure
+      tree&.close
+    end
+
+    sig { params(source: String, absolute_path: String, index: Integer, source_path: T.nilable(String)).returns(TranspileFileResult) }
+    def transpile_file_with_ast(source, absolute_path, index = 1, source_path = nil)
       parser = TreeSitter::RubyParser.new
       tree = parser.parse(source)
       root = tree.root_node
       display_path = source_path || absolute_path
-      validate_supported_ruby!(root, source, display_path)
+      if RUBY_ENGINE == "spinel"
+        subshell = Prism::Bridge.mochi_prism_validate_supported_ruby(tree.prism_result.raw_tree_ptr)
+        unless subshell.empty?
+          line_str, method_name, start_str, end_str = subshell.split("\t", 4)
+          start_off = start_str.to_i
+          end_off = end_str.to_i
+          snippet = source.byteslice(start_off, [end_off - start_off, 40].min).to_s.inspect
+          context = method_name && !method_name.empty? ? " inside method '#{method_name}'" : ""
+          raise "Ruby backtick command execution is not supported at #{display_path}:#{line_str}#{context}: #{snippet}; the browser VM cannot start a shell process"
+        end
+      else
+        validate_supported_ruby!(root, source, display_path)
+      end
       declarations = TreeSitter::ClassExtractor.extract_class_decls(root)
       classes = declarations.select(&:class?)
       components = discover_components(classes, display_path)
-      return TranspileFileResult.new([], nil) if components.empty?
+      if components.empty?
+        res = TranspileFileResult.new([], nil)
+        if RUBY_ENGINE == "spinel"
+          res.cached_imports_and_symbols = Prism::Bridge.mochi_prism_extract_imports_and_symbols_from_tree(tree.prism_result.raw_tree_ptr)
+        end
+        return res
+      end
       validate_component_declarations(components, classes, display_path)
 
       only_component = T.must(components.first) if components.length == 1
@@ -111,7 +186,17 @@ module Mochi
           helper = HelperUnit.new(key: "mochi-helpers-#{digest}.chi", source: helper_source, origin: display_path, absolute_path: absolute_path)
         end
       end
-      imports = TreeSitter::ImportsExtractor.extract_imports(root)
+      cached_raw = if RUBY_ENGINE == "spinel"
+                     Prism::Bridge.mochi_prism_extract_imports_and_symbols_from_tree(tree.prism_result.raw_tree_ptr)
+                   end
+      imports = if cached_raw
+                  TreeSitter::ImportsExtractor.parse_bridge_imports(
+                    cached_raw.split("\n").select { |entry| entry.start_with?("I\t") }.map { |entry| entry.byteslice(2, entry.bytesize - 2).to_s }.join("\n"),
+                    display_path
+                  ).map(&:path)
+                else
+                  TreeSitter::ImportsExtractor.extract_imports(root)
+                end
       output = components.each_with_index.map do |declaration, offset|
         component_source = legacy ? source : component_source_for(source, declaration, declarations)
         template_free = if legacy
@@ -120,8 +205,10 @@ module Mochi
                         else
                           component_source_for(source, declaration, declarations, %w[html css])
                         end
-        transpile_class(declaration, component_source, template_free, helper&.key, root, source,
-          absolute_path, display_path, legacy ? 1 : source_line(source, declaration.wrapper_start_byte), index + offset)
+        comp = transpile_class(declaration, component_source, template_free, helper&.key, root, source,
+          absolute_path, display_path, legacy ? 1 : source_line(source, declaration.wrapper_start_byte), index + offset, imports)
+        comp.cached_imports_and_symbols = cached_raw if legacy && cached_raw
+        comp
       end
       TranspileFileResult.new(output, helper)
     ensure
@@ -183,15 +270,21 @@ module Mochi
       end
     end
 
-    sig { params(declaration: TreeSitter::ClassDecl, component_source: String, source_without_templates: String, helper_key: T.nilable(String), root: TreeSitter::Node, source: String, absolute_path: String, display_path: String, source_line_offset: Integer, index: Integer).returns(MochiComponent) }
-    def transpile_class(declaration, component_source, source_without_templates, helper_key, root, source, absolute_path, display_path, source_line_offset, index)
+    sig { params(declaration: TreeSitter::ClassDecl, component_source: String, source_without_templates: String, helper_key: T.nilable(String), root: TreeSitter::Node, source: String, absolute_path: String, display_path: String, source_line_offset: Integer, index: Integer, imports: T.nilable(T::Array[String])).returns(MochiComponent) }
+    def transpile_class(declaration, component_source, source_without_templates, helper_key, root, source, absolute_path, display_path, source_line_offset, index, imports = nil)
       class_name = declaration.simple_name
-      methods = TreeSitter::MethodBodyExtractor.extract_method_bodies_from_class(declaration.node, class_name, source)
+      methods = TreeSitter::MethodBodyExtractor.extract_method_bodies_from_class(declaration.node, class_name, source, %w[html css])
       html_method = methods["html"]
       raise "Component '#{class_name}' defines @tag_name but no html method at #{declaration.location(display_path)}" unless html_method
-      ivars = TreeSitter::InstanceVarAnalyzer.analyze_class(declaration.node).map(&:name).reject { |name| name == "@tag_name" }.uniq
-      if ivars.length > MAX_TRACKED_IVARS
-        raise "Component '#{class_name}' declares #{ivars.length} instance variables, exceeding the GVM limit of #{MAX_TRACKED_IVARS}"
+      if component_source.include?("@")
+        upper_bound = component_source.scan(/@[a-zA-Z_][a-zA-Z0-9_]*/).uniq.length +
+                      (component_source.include?("attr_") ? component_source.scan(/attr_(?:reader|writer|accessor)[^\n;]*/).join(" ").scan(/:[a-zA-Z_][a-zA-Z0-9_]*/).length : 0)
+        if upper_bound > MAX_TRACKED_IVARS
+          ivars = TreeSitter::InstanceVarAnalyzer.analyze_class(declaration.node).map(&:name).reject { |name| name == "@tag_name" }.uniq
+          if ivars.length > MAX_TRACKED_IVARS
+            raise "Component '#{class_name}' declares #{ivars.length} instance variables, exceeding the GVM limit of #{MAX_TRACKED_IVARS}"
+          end
+        end
       end
       html = html_method.raw_string || TreeSitter::StringExtractor.extract_raw_string_from_def_body(html_method.body, "html")
       css_method = methods["css"]
@@ -207,7 +300,7 @@ module Mochi
         payload = event.payload.map { |field| EventPayloadDescriptor.new(name: field.name, type: field.type) }
         ComponentEventDescriptor.new(name: event.name, payload: payload, source_file: display_path, source_line: event.line)
       end
-      composition = StyleComposer.new(component_name: class_name, source_path: absolute_path, display_path: display_path).compose(css)
+      composition = StyleComposer.new(component_name: class_name, source_path: absolute_path, display_path: display_path, fragment_cache: @style_fragment_cache).compose(css)
       locator = TemplateSourceLocator.new(source, display_path, html_method.raw_string_start || 0, html_method.raw_string_end || source.bytesize)
       expression_parser = TemplateExpressionParser.new(locator)
 
@@ -215,7 +308,7 @@ module Mochi
       generator = ComponentGenerator.new
       manifest = generator.generate(class_name, T.must(declaration.tag_name), composition.css,
         html, props: props, emits: emits, method_names: methods.keys,
-        source_path: absolute_path, display_path: display_path, expression_parser: expression_parser)
+        source_path: absolute_path, display_path: display_path, expression_parser: expression_parser, compose_styles: false)
       manifest_untyped = T.unsafe(manifest)
       manifest_untyped.helper_chi = helper_key
       manifest_untyped.source_file = display_path
@@ -231,9 +324,9 @@ module Mochi
       rows = manifest.all_bindings.filter_map { |binding| binding.each_rows if binding.each_rows.is_a?(EachRowTemplate) }
       row_methods = EachMethodGenerator.generated_attribute_method_names(rows)
       validate_row_expressions(class_name, rows, methods.keys + row_methods, readers)
-      rewritten = RubyBindingRewriter.rewrite(template_free, class_name, manifest, methods)
+      rewritten = RubyBindingRewriter.rewrite(template_free, class_name, manifest, methods, false)
       result = MochiComponent.new(absolute_path: absolute_path, name: class_name,
-        imports: TreeSitter::ImportsExtractor.extract_imports(root), ruby_code: rewritten,
+        imports: imports || TreeSitter::ImportsExtractor.extract_imports(root), ruby_code: rewritten,
         manifest: manifest, html: manifest_untyped.html_template, css: composition.css,
         class_line: declaration.line, source_path: display_path, source_line_offset: source_line_offset)
       result.original_source = component_source
