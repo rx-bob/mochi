@@ -1,6 +1,21 @@
 # typed: ignore
 
 module Digest
+  if RUBY_ENGINE == "spinel"
+    module SpinelBridge
+      ffi_func :mochi_sha256_hex, [:binstr, :size_t], :str
+      ffi_func :mochi_sha256_file_hex, [:str], :str
+      ffi_func :mochi_sha1_hex, [:binstr, :size_t], :str
+      ffi_func :mochi_sha1_file_hex, [:str], :str
+      ffi_func :mochi_sha256_new, [], :ptr
+      ffi_func :mochi_sha256_update, [:ptr, :binstr, :size_t], :void
+      ffi_func :mochi_sha256_update_file, [:ptr, :str], :int
+      ffi_func :mochi_sha256_hexdigest, [:ptr], :str
+      ffi_func :mochi_sha256_reset, [:ptr], :void
+      ffi_func :mochi_sha256_free, [:ptr], :void
+    end
+  end
+
   class Base
     HEX_CHARS = %w[0 1 2 3 4 5 6 7 8 9 a b c d e f].freeze
     FILE_CHUNK_SIZE = 65_536
@@ -144,6 +159,20 @@ module Digest
   class SHA1 < Base
     INITIAL_H = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0].freeze
 
+    if RUBY_ENGINE == "spinel"
+      def self.hexdigest(data)
+        raise TypeError, "no implicit conversion of #{data.class} into String" unless data.is_a?(String)
+        SpinelBridge.mochi_sha1_hex(data, data.bytesize)
+      end
+
+      def self.file(path)
+        resolved = path.respond_to?(:to_path) ? path.to_path : path.to_s
+        hex = SpinelBridge.mochi_sha1_file_hex(resolved)
+        raise SystemCallError.new(resolved, 2) if hex.empty?
+        PrecomputedDigest.new(hex)
+      end
+    end
+
     private
 
     def initial_state
@@ -208,7 +237,69 @@ module Digest
     end
   end
 
+  class PrecomputedDigest
+    def initialize(hex)
+      @hex = hex
+    end
+
+    def hexdigest
+      @hex
+    end
+
+    alias to_s hexdigest
+  end
+
   class SHA256 < Base
+    if RUBY_ENGINE == "spinel"
+      def initialize
+        @ctx = SpinelBridge.mochi_sha256_new
+      end
+
+      def reset
+        SpinelBridge.mochi_sha256_reset(@ctx)
+        self
+      end
+
+      def update(data)
+        raise TypeError, "no implicit conversion of #{data.class} into String" unless data.is_a?(String)
+        SpinelBridge.mochi_sha256_update(@ctx, data, data.bytesize) unless data.bytesize == 0
+        self
+      end
+
+      alias << update
+
+      def update_file(path)
+        rc = SpinelBridge.mochi_sha256_update_file(@ctx, path.to_s)
+        raise SystemCallError.new(path.to_s, 2) if rc != 0
+        self
+      end
+
+      def hexdigest
+        SpinelBridge.mochi_sha256_hexdigest(@ctx)
+      end
+
+      def close
+        if @ctx
+          SpinelBridge.mochi_sha256_free(@ctx)
+          @ctx = nil
+        end
+      end
+
+      alias to_s hexdigest
+
+      def self.hexdigest(data)
+        raise TypeError, "no implicit conversion of #{data.class} into String" unless data.is_a?(String)
+        SpinelBridge.mochi_sha256_hex(data, data.bytesize)
+      end
+
+      def self.file(path)
+        resolved = path.respond_to?(:to_path) ? path.to_path : path.to_s
+        hex = SpinelBridge.mochi_sha256_file_hex(resolved)
+        raise SystemCallError.new(resolved, 2) if hex.empty?
+        PrecomputedDigest.new(hex)
+      end
+    end
+
     INITIAL_H = [
       0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
       0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19

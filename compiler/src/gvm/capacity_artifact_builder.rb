@@ -16,6 +16,12 @@ module Mochi
 
     Artifacts = T.type_alias { [String, String, String] }
 
+    if RUBY_ENGINE == "spinel"
+      module StatBridge
+        ffi_func :mochi_file_stat_sig, [:str], :str
+      end
+    end
+
     sig { params(gvm_root: String, config: CapacityConfig, cache_root: T.nilable(String)).void }
     def initialize(gvm_root, config, cache_root: nil)
       @gvm_root = T.let(File.expand_path(gvm_root), String)
@@ -92,17 +98,91 @@ module Mochi
       files = %w[goose c h].flat_map do |extension|
         Dir.glob(File.join(@gvm_root, "src", "**", "*.#{extension}"))
       end + Dir.glob(File.join(@gvm_root, "scripts", "*"))
+      use_native_file = digest.respond_to?(:update_file)
       files.select { |path| File.file?(path) }.sort.each do |path|
-        digest << path.delete_prefix("#{@gvm_root}/") << "\0" << File.binread(path) << "\0"
+        digest << path.delete_prefix("#{@gvm_root}/") << "\0"
+        if use_native_file
+          T.unsafe(digest).update_file(path)
+        else
+          digest << File.binread(path)
+        end
+        digest << "\0"
       end
+      tool_versions = cached_tool_versions
       %w[goose emcc wasm-opt].each do |tool|
-        stdout, _stderr, status = Open3.capture3(tool, "--version")
-        raise "Mochi capacity build requires #{tool} --version to succeed" unless status.success?
-        digest << tool << stdout
+        digest << tool << T.must(tool_versions[tool])
+      end
+      digest.hexdigest
+    ensure
+      T.unsafe(digest).close if digest&.respond_to?(:close)
+    end
+
+    sig { returns(T::Hash[String, String]) }
+    def cached_tool_versions
+      cache_path = File.join(File.dirname(@cache_root), "tool-versions.json")
+      cache = T.let({}, T::Hash[String, T.untyped])
+      if File.file?(cache_path)
+        parsed = JSON.parse(File.read(cache_path))
+        cache = parsed if parsed.is_a?(Hash)
+      end
+      dirty = T.let(false, T::Boolean)
+      result = T.let({}, T::Hash[String, String])
+      path_dirs = ENV.fetch("PATH", "").split(File::PATH_SEPARATOR)
+      %w[goose emcc wasm-opt].each do |tool|
+        exec_path = T.let(nil, T.nilable(String))
+        path_dirs.each do |dir|
+          next if dir.empty?
+          candidate = File.join(dir, tool)
+          if File.file?(candidate) && File.executable?(candidate)
+            exec_path = candidate
+            break
+          end
+        end
+        raise "Mochi capacity build requires #{tool} on PATH" unless exec_path
+        sig = tool_stat_sig(exec_path)
+        cached = cache[tool]
+        if !sig.empty? && cached.is_a?(Hash) && cached["sig"] == sig && cached["version"].is_a?(String)
+          result[tool] = cached["version"]
+        else
+          stdout, _stderr, status = Open3.capture3(tool, "--version")
+          raise "Mochi capacity build requires #{tool} --version to succeed" unless status.success?
+          result[tool] = stdout
+          if !sig.empty?
+            cache[tool] = { "sig" => sig, "version" => stdout }
+            dirty = true
+          end
+        end
       rescue Errno::ENOENT
         raise "Mochi capacity build requires #{tool} on PATH"
       end
-      digest.hexdigest
+      if dirty
+        FileUtils.mkdir_p(File.dirname(cache_path))
+        File.write(cache_path, JSON.generate(cache))
+      end
+      result
+    rescue JSON::ParserError
+      result = T.let({}, T::Hash[String, String])
+      %w[goose emcc wasm-opt].each do |tool|
+        stdout, _stderr, status = Open3.capture3(tool, "--version")
+        raise "Mochi capacity build requires #{tool} --version to succeed" unless status.success?
+        result[tool] = stdout
+      rescue Errno::ENOENT
+        raise "Mochi capacity build requires #{tool} on PATH"
+      end
+      result
+    end
+
+    sig { params(path: String).returns(String) }
+    def tool_stat_sig(path)
+      if defined?(StatBridge)
+        T.unsafe(StatBridge).mochi_file_stat_sig(path)
+      else
+        resolved = File.realpath(path)
+        st = File.stat(resolved)
+        "#{resolved}|#{st.size}|#{st.mtime.to_i}|#{st.mtime.nsec}"
+      end
+    rescue SystemCallError
+      ""
     end
 
     sig { params(work: String).void }

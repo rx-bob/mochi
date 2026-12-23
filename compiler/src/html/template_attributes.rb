@@ -1,6 +1,7 @@
 # typed: true
 
 require "sorbet-runtime"
+require_relative "goose_html"
 
 module Mochi
   class TemplateAttribute
@@ -20,6 +21,34 @@ module Mochi
     NAME_BYTE = T.let(/[A-Za-z0-9_:.\-]/, Regexp)
     sig { params(html: String).returns(T::Array[TemplateAttribute]) }
     def self.scan(html)
+      if RUBY_ENGINE == "spinel"
+        raw = GooseHtmlBridge.mochi_goose_tpl_scan_attrs(html, html.bytesize)
+        unless raw.bytesize == 1 && raw.getbyte(0) == 1
+          result = T.let([], T::Array[TemplateAttribute])
+          lines = raw.split("\n")
+          idx = 0
+          while idx < lines.length
+            entry = lines[idx]
+            idx += 1
+            next if entry.nil? || entry.empty?
+            parts = entry.split("\t", 8)
+            next unless parts.length == 8
+            qval = parts[4].to_i
+            parsed_quote = qval >= 0 ? qval : nil
+            result << TemplateAttribute.new(
+              name: parts[7].to_s,
+              start: parts[0].to_i,
+              finish: parts[1].to_i,
+              value_start: parts[2].to_i,
+              value_end: parts[3].to_i,
+              quote: parsed_quote,
+              element_start: parts[5].to_i,
+              tag: parts[6].to_s
+            )
+          end
+          return result
+        end
+      end
       result = []
       i = 0
       while i < html.bytesize
@@ -138,6 +167,11 @@ module Mochi
 
     sig { params(html: String, start: Integer).returns(Integer) }
     def self.placeholder_end(html, start)
+      if RUBY_ENGINE == "spinel"
+        res = GooseHtmlBridge.mochi_goose_tpl_placeholder_end(html, html.bytesize, start)
+        return res if res >= 0
+        raise ArgumentError, "unclosed template placeholder"
+      end
       depth = 1
       quote = T.let(nil, T.nilable(Integer))
       escape = T.let(false, T::Boolean)

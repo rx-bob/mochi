@@ -50,6 +50,7 @@ tasks:
     sources:
       - compiler/src/**/*.rb
       - compiler/spinel/**/*.c
+      - compiler/goose/**/*.goose
       - compiler/scripts/build_spinel.rb
       - runtime/test/mochi_test_recorder.rb
       - e2e/mochi_test_runner.cjs

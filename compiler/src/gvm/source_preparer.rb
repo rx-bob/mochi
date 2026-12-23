@@ -21,6 +21,26 @@ module Mochi
 
     sig { params(source: String, path: String, line_offset: Integer).returns(String) }
     def self.strip_class_ivars(source, path = "(component)", line_offset = 1)
+      if RUBY_ENGINE == "spinel"
+        strip_class_ivars_spinel(source, path, line_offset)
+      else
+        strip_class_ivars_ast(source, path, line_offset)
+      end
+    end
+
+    sig { params(source: String, path: String, line_offset: Integer).returns(String) }
+    def self.strip_class_ivars_spinel(source, path = "(component)", line_offset = 1)
+      prepared = ComputedSource.prepare(source, path, line_offset)
+      raw = Prism::Bridge.mochi_prism_gvm_prepare_blanked(prepared, prepared.bytesize)
+      if raw.start_with?("REDO\t")
+        line = raw.byteslice(5, raw.bytesize - 5).to_i
+        raise "#{path}:#{line + line_offset}: unsupported redo"
+      end
+      raw.byteslice(3, raw.bytesize - 3).to_s
+    end
+
+    sig { params(source: String, path: String, line_offset: Integer).returns(String) }
+    def self.strip_class_ivars_ast(source, path = "(component)", line_offset = 1)
       source = ComputedSource.prepare(source, path, line_offset)
       parser = TreeSitter::RubyParser.new
       tree = parser.parse(source)
@@ -34,6 +54,17 @@ module Mochi
     ensure
       tree&.close
       parser&.close
+    end
+
+    sig { params(source: String, path: String, line_offset: Integer).returns(String) }
+    def self.prepare_and_validate(source, path = "(component)", line_offset = 1)
+      if RUBY_ENGINE == "spinel"
+        strip_class_ivars_spinel(source, path, line_offset)
+      else
+        prepared = strip_class_ivars_ast(source, path, line_offset)
+        validate_control_flow!(prepared, path, line_offset)
+        prepared
+      end
     end
 
     private

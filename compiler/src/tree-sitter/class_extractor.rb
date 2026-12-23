@@ -87,6 +87,7 @@ module Mochi
 
       sig { params(node: Node, enclosing: T::Array[Node], results: T::Array[ClassDecl]).void }
       def self.visit_declarations(node, enclosing, results)
+        return if %w[method singleton_method call command assignment hash array string interpolated_string block do_block].include?(node.type)
         if %w[class module].include?(node.type)
           name = declaration_name(node)
           if name

@@ -372,7 +372,7 @@ module Mochi
 
       sig { params(node: Node, skip_nested: T::Boolean).returns(T::Array[Property]) }
       def self.collect_properties(node, skip_nested)
-        return [] if skip_nested && %w[class module].include?(node.type)
+        return [] if skip_nested && %w[class module method singleton_method block do_block call command hash array string interpolated_string].include?(node.type)
         results = T.let([], T::Array[Property])
         if node.type == "assignment"
           left = node.child_by_field_name("left")

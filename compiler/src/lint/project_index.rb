@@ -348,7 +348,9 @@ module Mochi
           next if interpolated
           range = TreeSitter::StringExtractor.string_content_range(argument)
           next unless range
-          literal = unit.source.byteslice(T.must(range[0])...T.must(range[1])).to_s
+          start_b = T.must(range[0])
+          end_b = T.must(range[1])
+          literal = unit.source.byteslice(start_b, [end_b - start_b, 0].max).to_s
           candidate = resolve_require(unit.file, method_node.text, literal)
           paths << candidate if candidate
         end

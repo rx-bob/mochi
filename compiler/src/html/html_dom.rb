@@ -1,6 +1,7 @@
 # typed: strict
 
 require "sorbet-runtime"
+require_relative "goose_html"
 
 module Mochi
   # Minimal, pure-Ruby, case-preserving HTML/SVG DOM parser and serializer
@@ -347,6 +348,9 @@ module Mochi
     sig { params(str: String).returns(String) }
     def self.escape_text(str)
       return str unless str.include?("&") || str.include?("<") || str.include?(">")
+      if RUBY_ENGINE == "spinel"
+        return GooseHtmlBridge.mochi_goose_html_escape_text(str, str.bytesize)
+      end
 
       out = +""
       i = 0
@@ -377,6 +381,9 @@ module Mochi
     sig { params(str: String).returns(String) }
     def self.escape_attribute(str)
       return str unless str.include?("&") || str.include?("<") || str.include?(">") || str.include?('"')
+      if RUBY_ENGINE == "spinel"
+        return GooseHtmlBridge.mochi_goose_html_escape_attribute(str, str.bytesize)
+      end
 
       out = +""
       i = 0
@@ -409,6 +416,9 @@ module Mochi
     sig { params(str: String).returns(String) }
     def self.decode_entities(str)
       return str unless str.include?("&")
+      if RUBY_ENGINE == "spinel"
+        return GooseHtmlBridge.mochi_goose_html_decode_entities(str, str.bytesize)
+      end
 
       out = +""
       i = 0

@@ -201,6 +201,29 @@ module Mochi
 
     sig { params(template: String, context: EachRowDomContext).returns(T::Hash[Integer, [String, T.nilable(String)]]) }
     def self.classify_slots(template, context)
+      return {} unless template.include?(SENTINEL_START)
+      if RUBY_ENGINE == "spinel"
+        ctx_tag = context.tag
+        ctx_ns = context.namespace
+        raw = GooseHtmlBridge.mochi_goose_html_classify_slots(template, template.bytesize, ctx_tag, ctx_tag.bytesize, ctx_ns, ctx_ns.bytesize)
+        result = T.let({}, T::Hash[Integer, [String, T.nilable(String)]])
+        return result if raw.empty?
+        lines = raw.split("\n")
+        idx = 0
+        while idx < lines.length
+          entry = lines[idx]
+          idx += 1
+          next if entry.nil? || entry.empty?
+          parts = entry.split("\t", 3)
+          next unless parts.length == 3
+          slot = parts[0].to_i
+          kind = parts[1].to_s
+          attr_raw = parts[2].to_s
+          attr_name = attr_raw.empty? ? nil : attr_raw
+          result[slot] = [kind, attr_name]
+        end
+        return result
+      end
       result = {}
       wrapped = wrap_in_context(template, context)
       body = HtmlDom.parse(wrapped).css("body").first
@@ -279,6 +302,18 @@ module Mochi
     def self.context_for_marker(template, marker, context, parser = TemplateExpressionParser.new)
       safe = parser.html_safe(template)
       marker_tag = "mochi-template-#{marker}"
+      if RUBY_ENGINE == "spinel"
+        ctx_tag = context.tag
+        ctx_ns = context.namespace
+        found = GooseHtmlBridge.mochi_goose_html_context_for_marker(safe, safe.bytesize, marker, marker.bytesize, ctx_tag, ctx_tag.bytesize, ctx_ns, ctx_ns.bytesize)
+        if found.empty?
+          safe2 = safe.gsub("<!--#{marker}-->", "<#{marker_tag}></#{marker_tag}>")
+          found = GooseHtmlBridge.mochi_goose_html_context_for_marker(safe2, safe2.bytesize, marker, marker.bytesize, ctx_tag, ctx_tag.bytesize, ctx_ns, ctx_ns.bytesize)
+        end
+        return context if found.empty?
+        parts = found.split("\t", 2)
+        return EachRowDomContext.new(tag: parts[0].to_s, namespace: parts[1].to_s)
+      end
       body = HtmlDom.parse(wrap_in_context(safe, context)).css("body").first
       anchor = find_marker(body, marker, marker_tag) if body
       unless anchor
@@ -325,6 +360,13 @@ module Mochi
 
     sig { params(template: String, context: EachRowDomContext).returns(String) }
     def self.inert_svg_attributes(template, context)
+      return template unless template.include?(SENTINEL_START)
+      return template unless context.namespace == "svg" || template.include?("<svg") || template.include?("<SVG")
+      if RUBY_ENGINE == "spinel"
+        ctx_tag = context.tag
+        ctx_ns = context.namespace
+        return GooseHtmlBridge.mochi_goose_html_defer_row_svg(template, template.bytesize, ctx_tag, ctx_tag.bytesize, ctx_ns, ctx_ns.bytesize)
+      end
       root = fragment_root(template, context)
       return template unless root
       changed = defer_svg_attributes(root, context.namespace)

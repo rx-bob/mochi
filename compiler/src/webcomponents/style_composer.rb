@@ -22,12 +22,13 @@ module Mochi
       sig { params(path: String, line: Integer).void }
       def initialize(path:, line:); @path, @line = path, line; end
     end
-    sig { params(component_name: String, source_path: String, display_path: T.nilable(String)).void }
-    def initialize(component_name:, source_path:, display_path: nil)
+    sig { params(component_name: String, source_path: String, display_path: T.nilable(String), fragment_cache: T.nilable(T::Hash[String, T.untyped])).void }
+    def initialize(component_name:, source_path:, display_path: nil, fragment_cache: nil)
       @component_name, @source_path = component_name, source_path
       @display_path = display_path || source_path
       @resources, @style_ids = [], []
       @seen_ids, @seen_paths = Set.new, Set.new
+      @fragment_cache = fragment_cache
     end
 
     sig { params(css: String).returns(CssComposition) }
@@ -48,12 +49,20 @@ module Mochi
         raise "Component '#{@component_name}' CSS import #{import_path.inspect} at #{@display_path}:#{line} was not found (resolved to #{path})"
       end
       @seen_paths.add(path)
-      content = File.read(path)
-      local, imports = scan(content, path, "CSS fragment #{path.inspect} imported by component '#{@component_name}'")
+      cached = @fragment_cache && @fragment_cache[path]
+      if cached
+        local, imports, cached_id = cached
+      else
+        content = File.read(path)
+        local, imports = scan(content, path, "CSS fragment #{path.inspect} imported by component '#{@component_name}'")
+        trimmed = local.strip
+        cached_id = trimmed.empty? ? nil : "css-#{Digest::SHA1.hexdigest(trimmed)[0, 16]}"
+        local = trimmed
+        @fragment_cache[path] = [local, imports, cached_id] if @fragment_cache
+      end
       imports.each { |item| collect_fragment(item.path, item.line, File.dirname(path), stack + [path]) }
-      local = local.strip
       return if local.empty?
-      id = "css-#{Digest::SHA1.hexdigest(local)[0, 16]}"
+      id = cached_id || "css-#{Digest::SHA1.hexdigest(local)[0, 16]}"
       return if @seen_ids.include?(id)
       @seen_ids.add(id)
       @resources << PackageResource.new(id: id, kind: "style", text: local, source_path: path)
@@ -62,6 +71,26 @@ module Mochi
 
     sig { params(css: String, path: String, context: String).returns([String, T::Array[T.untyped]]) }
     def scan(css, path, context)
+      if !css.include?("@import") && !css.include?("\#{") && !css.include?("/*") && !css.include?("\"") && !css.include?("'")
+        depth = 0
+        line = 1
+        i = 0
+        len = css.bytesize
+        while i < len
+          byte = css.getbyte(i)
+          if byte == 123
+            depth += 1
+          elsif byte == 125
+            fail_css(context, path, line, "unexpected closing brace") if depth.zero?
+            depth -= 1
+          elsif byte == 10
+            line += 1
+          end
+          i += 1
+        end
+        fail_css(context, path, line, "unclosed block") unless depth.zero?
+        return [css, []]
+      end
       imports = []
       local = +""
       segment = T.let(0, Integer)
@@ -77,7 +106,7 @@ module Mochi
           ending = T.must(ending)
           line += T.must(css.byteslice(i, [ending + 2 - i, 0].max)).count("\n")
           i = ending + 2
-        elsif [34, 39].include?(byte)
+        elsif byte == 34 || byte == 39
           quote = T.let(T.must(byte), Integer)
           cursor = T.let(i + 1, Integer)
           escaped = T.let(false, T::Boolean)
@@ -104,7 +133,7 @@ module Mochi
           i += 1
         elsif byte == 35 && css.getbyte(i + 1) == 123
           fail_css(context, path, line, "CSS interpolation is not supported; use a build-time fragment or a custom property")
-        elsif byte == 64 && depth.zero? && css.byteslice(i, 7) == "@import" && [nil, 9, 10, 12, 13, 32].include?(css.getbyte(i + 7))
+        elsif byte == 64 && depth.zero? && css.byteslice(i, 7) == "@import" && ((nb = css.getbyte(i + 7)).nil? || nb == 9 || nb == 10 || nb == 12 || nb == 13 || nb == 32)
           fail_css(context, path, line, "@import must appear before local CSS") if seen_css
           ref, ending, newlines = parse_import(css, i, path, context, line)
           local << css.byteslice(segment, [i - segment, 0].max).to_s
@@ -113,7 +142,7 @@ module Mochi
           i = ending
           segment = i
         else
-          seen_css = true if depth.zero? && byte && ![9, 10, 12, 13, 32].include?(byte)
+          seen_css = true if depth.zero? && byte && byte != 9 && byte != 10 && byte != 12 && byte != 13 && byte != 32
           line += 1 if byte == 10
           i += 1
         end
@@ -132,12 +161,13 @@ module Mochi
         cursor += 1 while (current = css.getbyte(cursor)) && current <= 32
       end
       quote = css.getbyte(cursor)
-      fail_css(context, path, line, 'unsupported @import syntax; use @import "fragment.css";') unless [34, 39].include?(quote)
+      fail_css(context, path, line, 'unsupported @import syntax; use @import "fragment.css";') unless quote == 34 || quote == 39
       start = cursor + 1
       cursor = start
       while cursor < css.bytesize && css.getbyte(cursor) != quote
-        fail_css(context, path, line, "CSS import path cannot span lines") if [10, 13].include?(css.getbyte(cursor))
-        cursor += css.getbyte(cursor) == 92 ? 2 : 1
+        cur = css.getbyte(cursor)
+        fail_css(context, path, line, "CSS import path cannot span lines") if cur == 10 || cur == 13
+        cursor += cur == 92 ? 2 : 1
       end
       fail_css(context, path, line, "unclosed CSS import path") if cursor >= css.bytesize
       import_path = css.byteslice(start, [cursor - start, 0].max)

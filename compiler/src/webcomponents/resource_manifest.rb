@@ -46,9 +46,12 @@ module Mochi
     attr_reader :source_path
     sig { returns(String) }
     attr_reader :source
-    sig { params(absolute_path: String, source_path: String, source: String).void }
-    def initialize(absolute_path:, source_path:, source:)
+    sig { returns(T.nilable(String)) }
+    attr_accessor :cached_imports_and_symbols
+    sig { params(absolute_path: String, source_path: String, source: String, cached_imports_and_symbols: T.nilable(String)).void }
+    def initialize(absolute_path:, source_path:, source:, cached_imports_and_symbols: nil)
       @absolute_path, @source_path, @source = absolute_path, source_path, source
+      @cached_imports_and_symbols = cached_imports_and_symbols
     end
   end
 
@@ -76,6 +79,8 @@ module Mochi
     attr_accessor :source_line_offset
     sig { returns(String) }
     attr_accessor :original_source
+    sig { returns(T.nilable(String)) }
+    attr_accessor :cached_imports_and_symbols
 
     sig { params(absolute_path: String, name: String, imports: T::Array[String], ruby_code: String, manifest: T.untyped, html: String, css: String, class_line: Integer, source_path: T.nilable(String), source_line_offset: Integer).void }
     def initialize(absolute_path:, name:, imports:, ruby_code:, manifest:, html:, css:, class_line: 0, source_path: nil, source_line_offset: 1)
@@ -84,6 +89,7 @@ module Mochi
       @source_path = source_path || absolute_path
       @source_line_offset = source_line_offset
       @original_source = ""
+      @cached_imports_and_symbols = T.let(nil, T.nilable(String))
     end
   end
 

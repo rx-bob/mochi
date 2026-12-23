@@ -28,16 +28,31 @@ module Mochi
         class_node ? extract_method_bodies_from_class(class_node, class_name, source) : {}
       end
 
-      sig { params(class_node: Node, class_name: String, source: String).returns(T::Hash[String, RubyDef]) }
-      def self.extract_method_bodies_from_class(class_node, class_name, source)
+      sig { params(class_node: Node, class_name: String, source: String, details_for: T.nilable(T::Array[String])).returns(T::Hash[String, RubyDef]) }
+      def self.extract_method_bodies_from_class(class_node, class_name, source, details_for = nil)
         methods = T.let({}, T::Hash[String, RubyDef])
         body = class_node.child_by_field_name("body")
         return methods unless body
-        source_lines = source.lines
+        source_lines = T.let(nil, T.nilable(T::Array[String]))
         body.each_named_child do |child|
           next unless child.type == "method"
-          definition = extract_method_def(child, class_name, source, source_lines)
-          methods[definition.name] = definition if definition
+          name_node = child.child_by_field_name("name")
+          next unless name_node
+          mname = name_node.text
+          if details_for && !details_for.include?(mname)
+            methods[mname] = RubyDef.new(mname, "/todo", class_name, [], [], nil, nil, nil, child.start_point.row + 1)
+          else
+            raw_string = StringExtractor.extract_string_from_method_node(child)
+            raw_range = StringExtractor.string_source_range(child)
+            if raw_string.nil?
+              source_lines ||= source.lines
+              mbody = extract_body_as_lines(child, source_lines)
+            else
+              mbody = []
+            end
+            methods[mname] = RubyDef.new(mname, "/todo", class_name, mbody, details_for ? [] : extract_parameters(child),
+              raw_string, raw_range && raw_range[0], raw_range && raw_range[1], child.start_point.row + 1)
+          end
         end
         methods
       end
